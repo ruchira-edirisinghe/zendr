@@ -71,7 +71,7 @@ export default class StartSheet extends View {
 
     const choose = (key) => { this.pick = key; localStorage.setItem("sheet.pick", key); };
     const tile = (id, icon, label, on, fn, badge = null, twice = null) => v_flex().id(id).role("button").flex_1().min_w(0).h(84).gap(8).items_center().justify_center().rounded(CARD - 2).border_1().cursor_pointer()
-      .bg(on ? t.accent + "2e" : "#00000000").border_color(on ? t.accent : t.input + "99").when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .bg(on ? t.accent + "2e" : "#00000000").border_color(on ? t.accent : t.input.slice(0, 7) + "99").when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click((e, cx) => { fn(cx); if (twice && e.click_count === 2) twice(); cx.notify(); })
       .child(div().relative().child(icon).when(Boolean(badge), (el) => el.child(div().absolute().top(-8).right(-12).min_w(18).h(18).px(5).rounded(9).flex().items_center().justify_center()
         .bg("#0b0b0d").text_size(10.5).font_bold().text_color("#ffffff").child(String(badge)))))
@@ -88,7 +88,7 @@ export default class StartSheet extends View {
       .child(half("sheet-own", "Claude", "Your own Claude account (claude)", !how.team, () => set({ team: false })))
       .child(half("sheet-team", "TeamClaude", this.team ? "Through TeamClaude (tclaude)" : "tclaude isn't on this computer", Boolean(how.team), () => set({ team: true })));
     const choice = (id, mark, label, tip, tint, on, fn) => h_flex().id(id).role("button").flex_1().min_w(0).h(32).gap(6).items_center().justify_center().rounded(16).border_1().cursor_pointer().tooltip(tip)
-      .bg(on ? tint + "26" : "#00000000").border_color(on ? tint : t.input + "88").when(!on, (el) => el.hover((s) => s.bg(t.hover))).on_click(fn)
+      .bg(on ? tint + "26" : "#00000000").border_color(on ? tint : t.input.slice(0, 7) + "88").when(!on, (el) => el.hover((s) => s.bg(t.hover))).on_click(fn)
       .child(svg(`mods/start-sheet/${mark}.svg`).size(14).text_color(on ? tint : t.dim)).child(div().truncate().text_size(12).font_medium().text_color(on ? tint : t.muted).child(label));
     const asks = h_flex().id("sheet-asks").gap(7)
       .child(choice("sheet-ask", "shield", "Asks first", "Asks before it changes files or runs commands", t.done, !how.skip, () => set({ skip: false })))

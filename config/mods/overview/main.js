@@ -234,7 +234,7 @@ export default class Overview extends View {
 
   panel(t) {
     const list = this.chosen, many = list.length > 1;
-    const action = (id, icon, label, fn, off = false) => v_flex().id(id).role("button").flex_1().min_w(0).h(84).gap(9).items_center().justify_center().rounded(CARD - 2).border_1().border_color(t.input + "99")
+    const action = (id, icon, label, fn, off = false) => v_flex().id(id).role("button").flex_1().min_w(0).h(84).gap(9).items_center().justify_center().rounded(CARD - 2).border_1().border_color(t.input.slice(0, 7) + "99")
       .text_color(off ? t.dim : t.foreground).when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { fn(cx); cx.notify(); }))
       .child(svg(icon).size(23)).child(div().text_size(12.5).font_semibold().child(label));
     return v_flex().w(PANEL).flex_none().h_full().min_h(0).pt(24).gap(16)
