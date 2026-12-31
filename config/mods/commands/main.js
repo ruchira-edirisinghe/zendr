@@ -1,11 +1,12 @@
 // Command search, like Warp's: your shell history and your saved workflows in one list,
 // plus Ask AI, which has Claude Code write a command from a description. Enter pastes the
 // command into the terminal you came from, to check before running; Ctrl+Enter runs it.
+// Tasks are what the project itself can run: package.json scripts, VS Code tasks, Cargo and make.
 // Workflows live in ~/.config/herdr-app/workflows.json: [{ name, command, description }],
 // where {{name}} in a command is asked for when you pick it.
 // Opened by review-tabs (review-tabs.command-search / ask-ai) as a dialog with
-// props { mode: "history" | "workflows" | "ai", terminal, cwd, shell }.
-// Settings → Features turns each part off (command_search, workflows, ai_command).
+// props { mode: "history" | "tasks" | "workflows" | "ai", terminal, cwd, shell }.
+// Settings → Features turns each part off (command_search, tasks, workflows, ai_command).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, closeOverlay, run, hc, exec, home, appHome, readTextFile, writeTextFile, theme, shared, window, settings } from "herdr";
@@ -22,7 +23,9 @@ const STARTER = [
   { name: "Show the biggest files here", command: "Get-ChildItem -Recurse -File | Sort-Object Length -Descending | Select-Object -First {{count}} FullName, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}", description: "PowerShell" },
   { name: "Search the code", command: "git grep -n \"{{text}}\"", description: "git" },
 ];
-const MODES = [["history", "History", "history"], ["workflows", "Workflows", "workflow"], ["ai", "Ask AI", "sparkles"]];
+const MODES = [["history", "History", "history"], ["tasks", "Tasks", "play"], ["workflows", "Workflows", "workflow"], ["ai", "Ask AI", "sparkles"]];
+
+import { readTasks } from "./tasks.js";
 
 const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
 const params = (command) => [...new Set([...command.matchAll(/\{\{\s*([\w -]+?)\s*\}\}/g)].map((m) => m[1]))];
@@ -46,6 +49,7 @@ export default class Commands extends View {
     this.query = "";
     this.at = 0;
     this.history = [];
+    this.tasks = null; // the project's, null until read
     this.workflows = null; // null until read; STARTER when there's no file
     this.answers = [];
     this.asking = false;
@@ -62,7 +66,7 @@ export default class Commands extends View {
 
   placeholder() {
     if (this.filling) return `Value for ${this.filling.names[this.filling.i]}`;
-    return this.mode === "ai" ? "Describe the command, e.g. \"delete node_modules folders under here\"" : this.mode === "workflows" ? "Search workflows…" : "Search your shell history…";
+    return this.mode === "ai" ? "Describe the command, e.g. \"delete node_modules folders under here\"" : this.mode === "tasks" ? "Search this project's tasks…" : this.mode === "workflows" ? "Search workflows…" : "Search your shell history…";
   }
 
   setMode(mode, cx) {
@@ -75,6 +79,7 @@ export default class Commands extends View {
   }
 
   async load(cx) {
+    cx.spawn(async (cx) => { this.tasks = await readTasks(props()?.cwd).catch(() => ({ root: null, list: [] })); cx.notify(); });
     // PowerShell's history (PSReadLine), then bash's, newest first, each command once.
     const files = window()?.platform === "windows"
       ? [`${home()}/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt`, `${home()}/.bash_history`]
@@ -108,7 +113,7 @@ export default class Commands extends View {
   items() {
     const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
     if (this.mode === "ai") return this.answers.map((command) => ({ command, from: "AI" }));
-    const source = this.mode === "workflows" ? this.workflows ?? [] : this.history;
+    const source = this.mode === "tasks" ? this.tasks?.list ?? [] : this.mode === "workflows" ? this.workflows ?? [] : this.history;
     if (!words.length) return source.slice(0, 200);
     return source
       .map((it) => [it, score(`${it.name ?? ""} ${it.command} ${it.description ?? ""}`, words)])
@@ -208,16 +213,17 @@ export default class Commands extends View {
   render(cx) {
     const t = theme();
     const p = props() ?? {};
-    if (!feature("command_search") && this.mode !== "ai") this.mode = "ai";
-    const modes = MODES.filter(([m]) => (m === "ai" ? feature("ai_command") : m === "workflows" ? feature("workflows") && feature("command_search") : feature("command_search")));
+    const modes = MODES.filter(([m]) => (m === "ai" ? feature("ai_command") : m === "tasks" ? feature("tasks") : m === "workflows" ? feature("workflows") && feature("command_search") : feature("command_search")));
+    if (!modes.some(([m]) => m === this.mode)) this.mode = modes[0]?.[0] ?? "history";
     const list = this.filling ? [] : this.items();
     this.at = Math.min(this.at, Math.max(0, list.length - 1));
     const nothing = this.mode === "ai" ? ["sparkles", "Say what you want to do", "Claude Code writes the command. You check it before it runs."]
+      : this.mode === "tasks" ? ["play", this.tasks?.list.length ? "No task matches" : "No tasks here", this.tasks?.list.length ? "Try fewer or other words." : "Scripts from package.json, VS Code's tasks.json, Cargo and make show up here."]
       : this.mode === "workflows" ? ["save", "No workflow matches", "Save a command from your history as a workflow, or add one with Edit."]
       : this.history.length ? ["history", "Nothing matches", "Try fewer or other words."] : ["history", "No history yet", "Commands you run in a shell show up here."];
-    const waiting = this.asking || (this.mode === "workflows" && this.workflows === null);
+    const waiting = this.asking || (this.mode === "workflows" && this.workflows === null) || (this.mode === "tasks" && this.tasks === null);
 
-    return v_flex().id("commands").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
+    return v_flex().id("commands").track_focus(this.handle).size_full().min_h(0).rounded(15).bg(t.popover).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => {
         const k = e.keystroke;
         if (e.key === "escape") { if (this.filling) { this.filling = null; this.input.set_value(this.query); } else this.close(); }
@@ -237,7 +243,7 @@ export default class Commands extends View {
         .when(this.mode === "workflows", (el) => el.child(this.smallButton(t, "cmd-edit", "edit", "Edit", "Open workflows.json to add, rename or remove workflows", (cx) => this.editWorkflows(cx)))))
       // Search
       .child(div().flex_none().px(16).pb(8)
-        .child(well(t, "cmd-box", this.input, { focused: true, height: 44, size: 15, icon: icon(this.filling ? "edit" : this.mode === "ai" ? "sparkles" : "history"), extra: this.asking ? spinner(t, 15) : null })))
+        .child(well(t, "cmd-box", this.input, { focused: true, height: 44, size: 15, icon: icon(this.filling ? "edit" : this.mode === "ai" ? "sparkles" : this.mode === "tasks" ? "play" : "history"), extra: this.asking ? spinner(t, 15) : null })))
       .when(Boolean(this.filling), (el) => el.child(div().px(20).pb(8).text_size(12.5).text_color(t.muted)
         .child(`${this.filling.item.name ?? this.filling.item.command}: ${this.filling.i + 1} of ${this.filling.names.length}. Enter for the next, Esc to go back.`)))
       .when(Boolean(this.note), (el) => el.child(div().px(20).pb(8).text_size(12.5).text_color(t.muted).child(this.note)))
