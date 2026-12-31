@@ -120,7 +120,10 @@ export default class Hub extends View {
     const names = this.to === "*" ? this.peers.map(p => p.name) : [this.to];
     if (!names.length) { this.error = "No session is on the bridge to send to."; cx.notify(); return; }
     try {
-      await this.deliver(names, body);
+      // A coordinator that isn't on the bridge is told in its terminal.
+      const own = this.to === COORDINATOR && !this.peers.some(isCoordinator) ? this.coordinator() : null;
+      if (own) { const r = await hc(["send", own, body]); if (r.code !== 0) throw new Error("it's waiting for an answer. Give that first."); }
+      else await this.deliver(names, body);
       this.input.set_value("");
       this.error = null;
       await this.refresh(cx);
@@ -234,11 +237,14 @@ export default class Hub extends View {
             .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(e.at))))
           .child(div().truncate().text_size(12.5).text_color(t.foreground).child(e.preview ?? "")))))
       // Write to them.
-      .child(sheet(t, "hub-write").pt(14)
+      .child(div().flex_none().px(2).pb(2).child(sheet(t, "hub-write").border_2().border_color(this.typing ? t.accent : t.accent + "99").bg(t.accent + "1c")
+        .child(h_flex().gap(9).items_center().child(svg(this.to === COORDINATOR ? "mods/hub/crown.svg" : "mods/hub/send.svg").size(17).text_color(t.accent))
+          .child(div().flex_1().min_w(0).truncate().text_size(15).font_bold().child(`Message ${this.to === "*" ? "everyone" : this.to === COORDINATOR ? "the coordinator" : this.to}`)))
         .when(to.length > 1, el => el.child(chips(t, "hub-to", to, this.to, (id) => this.target(id), 32)))
         .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).child(well(t, "hub-input", this.input, { icon: null, focused: this.typing, height: 40 })))
-          .child(primary(t, "hub-send", "Send", (cx) => this.send(cx), { height: 40 })))
-        .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.blocked).child(this.error))));
+          .child(div().flex_1().min_w(0).child(well(t, "hub-input", this.input, { icon: null, focused: true, height: 46, size: 14 })))
+          .child(h_flex().id("hub-send").role("button").h(46).px(18).flex_none().items_center().justify_center().rounded(10).bg(t.accent).cursor_pointer().hover(s => s.opacity(0.88)).text_size(14).font_semibold().text_color("#ffffff")
+            .on_click((_e, cx) => this.send(cx)).child("Send")))
+        .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))));
   }
 }
