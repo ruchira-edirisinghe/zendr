@@ -26,6 +26,8 @@ function toggleSide(child, keep = false) {
   if (!keep && !side.hidden && side.active === child) run("layout.hide", { id: "side" });
   else { run("layout.select", { stack: "side", child }); run("layout.show", { id: "side" }); }
 }
+// "over9k-todos" as "Over9k todos".
+const words = (id) => String(id).replace(/[-_]+/g, " ").trim().replace(/^./, (c) => c.toUpperCase());
 function openInbox() { toggleSide("notifications"); }
 // Goes to the newest unread notification and marks it read; with none, shows the notifications.
 function jumpUnread() {
@@ -452,6 +454,9 @@ export default class Tabs extends View {
     this.syncViews(space, root);
     const side = find(root, "side");
     this.oneSide(side, panel);
+    // Add-ons that live at the side: a button each, or there'd be no way to them or out of them.
+    const added = (side?.children ?? []).filter((n) => !["hub", "notifications", "graph"].includes(n.id))
+      .map((n) => ({ id: n.id, name: n.title ?? words(n.content?.mod ?? n.id) }));
     const sideOn = (child) => Boolean(side && !side.hidden && side.active === child);
     const viewOn = (id) => { const n = find(root, id); return Boolean(n && !n.hidden); };
     // The panels, in one dark well: the ones showing are white, and say their name when there's room.
@@ -491,6 +496,7 @@ export default class Tabs extends View {
           "Graph: commits and branches", () => toggleSide("graph"))))
         .when(feature("hub") && Boolean(find(root, "side")), el => el.child(toggle("hub", "mods/hub/users.svg", "Hub", sideOn("hub"),
           "Hub: the coordinator, every agent and their messages", () => toggleSide("hub"))))
+        .children(added.map((n) => toggle(`side-${n.id}`, "mods/review-tabs/addon.svg", n.name, sideOn(n.id), `${n.name}: show or hide this add-on`, () => toggleSide(n.id))))
         .when(feature("bell"), el => el.child(toggle("bell", "mods/review-tabs/bell.svg", "Alerts", sideOn("notifications"),
           unread ? `${unread} unread (Ctrl+Shift+I)` : "Notifications (Ctrl+Shift+I)", () => toggleSide("notifications"),
           // Settings → Notifications: a number, a dot, or nothing; a moon while do not disturb is on.
