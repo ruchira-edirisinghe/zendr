@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, closeOverlay, run, spaces, panes, appHome, readTextFile, writeTextFile, theme } from "herdr";
-import { arrive, boneRows, empty, heading, iconButton, outline, primary, row, tile, well } from "./ui.js";
+import { claudeArgv, arrive, boneRows, empty, heading, iconButton, outline, primary, row, tile, well } from "./ui.js";
 
 const icon = (name) => `mods/launch/${name}.svg`;
 // Agents a tab can start again by name.
@@ -84,7 +84,7 @@ export default class Launch extends View {
     const before = new Set(spaces().map((s) => s.id));
     setup.spaces.forEach((s, i) => {
       const first = s.tabs[0] ?? {};
-      run("space.new", { name: s.name, folder: first.folder || s.folder, ...(first.argv ? { argv: first.argv } : {}), focus: i === 0 });
+      run("space.new", { name: s.name, folder: first.folder || s.folder, ...(first.argv ? { argv: claudeArgv(first.argv) } : {}), focus: i === 0 });
     });
     const rest = setup.spaces.filter((s) => s.tabs.length > 1);
     closeOverlay(props()?.overlay);
@@ -95,7 +95,7 @@ export default class Launch extends View {
         const space = made.find((m) => m.name === s.name);
         if (!space) continue;
         for (const tab of s.tabs.slice(1)) {
-          run("tab.new", { space: space.id, folder: tab.folder || s.folder, ...(tab.argv ? { argv: tab.argv } : {}), ...(tab.name ? { name: tab.name } : {}), focus: false });
+          run("tab.new", { space: space.id, folder: tab.folder || s.folder, ...(tab.argv ? { argv: claudeArgv(tab.argv) } : {}), ...(tab.name ? { name: tab.name } : {}), focus: false });
         }
       }
     });

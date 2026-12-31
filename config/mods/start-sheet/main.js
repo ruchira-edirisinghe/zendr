@@ -1,19 +1,20 @@
 // The sheet at the sidebar's foot: pick what to start (a terminal, your usual agent, any
-// other), then press the white button. Its grip folds it down to that button. Settings and
-// other machines sit beside its title.
+// other), then press the white button. Claude Code also asks how: through TeamClaude or as itself,
+// and whether it asks before it acts. In a short window the box folds down to the button.
+// Settings and other machines sit beside its title.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, spaces, layout, updates, knownAgents, shared, setShared, openOverlay, settings } from "herdr";
-import { CARD, find, iconButton, primary, sheet, grip } from "./ui.js";
+import { exec, theme, run, spaces, layout, updates, knownAgents, shared, setShared, openOverlay, window } from "herdr";
+import { CARD, chips, claudeArgv, claudeLaunch, find, iconButton, primary, sheet } from "./ui.js";
 
-const OPEN = 246, FOLDED = 84, RAIL = 122;
+const OPEN = 236, CLAUDE = 336, FOLDED = 92, RAIL = 122;
 const KNOWN = "new-menu.agents"; // what each machine last answered, shared with the + menu
 
 export default class StartSheet extends View {
   init(_props, cx) {
-    const kept = localStorage.getItem("sheet.folded");
-    this.folded = kept === "1";
-    this.chosen = kept != null; // folded or opened by hand; until then it goes by the room there is
+    this.folded = false; // by the room there is
+    this.team = false; // whether TeamClaude is on this computer
+    exec(window()?.platform === "windows" ? "where" : "which", ["tclaude"], { timeout: 8000 }).then((r) => { this.team = r.code === 0; cx.notify(); }, () => {});
     this.pick = localStorage.getItem("sheet.pick"); // "terminal" or an agent's key
     this.where = undefined;
     this.asked = null; // the height last asked for
@@ -36,18 +37,24 @@ export default class StartSheet extends View {
   }
 
   start(agent) {
-    const space = spaces().find((s) => s.active)?.id;
-    if (!space) run("space.new", agent ? { argv: agent.run } : {});
-    else run("tab.new", { space, ...(agent ? { argv: agent.run } : {}) });
+    const space = spaces().find((s) => s.active), argv = agent ? { argv: claudeArgv(agent.run, { machine: space?.machine }) } : {};
+    if (!space) run("space.new", argv);
+    else run("tab.new", { space: space.id, ...argv });
   }
 
   render(cx) {
     const t = theme(), narrow = (find(layout(), "sidebar")?.size?.px ?? 296) < 160;
     if (this.where !== undefined && this.where !== this.machine()) this.look(cx);
+    const space = spaces().find((s) => s.active);
+    const known = shared(KNOWN)?.[this.machine() ?? ""] ?? [];
+    const installed = known.filter((a) => a.installed);
+    const usual = installed.find((a) => a.key === this.pick) ?? installed[0] ?? null;
+    const picked = this.pick === "terminal" || !usual ? null : usual;
+    const claude = Boolean(picked && /(^|[\\/])claude(\.exe|\.cmd)?$/i.test(picked.run?.[0] ?? ""));
     // The block is as tall as what it shows. In a short window it folds, so the list keeps its room.
-    const now = find(layout(), "sidebar-footer")?.size?.px, room = shared("sessions.room");
-    if (!this.chosen && !narrow && room && now) { const all = room + now; if (all < 560) this.folded = true; else if (all > 620) this.folded = false; }
-    const want = narrow ? RAIL : this.folded ? FOLDED : OPEN;
+    const now = find(layout(), "sidebar-footer")?.size?.px, room = shared("sessions.room"), open = claude ? CLAUDE : OPEN;
+    if (!narrow && room && now) { const all = room + now; if (all < open + 250) this.folded = true; else if (all > open + 310) { this.folded = false; this.opened = false; } }
+    const small = this.folded && !this.opened, want = narrow ? RAIL : small ? FOLDED : open;
     if (now !== want && this.asked !== want) { this.asked = want; run("layout.resize", { id: "sidebar-footer", px: want }); }
     if (now === want) this.asked = null;
 
@@ -60,11 +67,6 @@ export default class StartSheet extends View {
     if (narrow) return v_flex().size_full().pt(4).gap(4).items_center()
       .child(iconButton(t, "sheet-new", "mods/workspace-chrome/plus.svg", "New session", menu, { on: true, size: 34 })).child(machine).child(gear);
 
-    const space = spaces().find((s) => s.active);
-    const known = shared(KNOWN)?.[this.machine() ?? ""] ?? [];
-    const installed = known.filter((a) => a.installed);
-    const usual = installed.find((a) => a.key === this.pick) ?? installed[0] ?? null;
-    const picked = this.pick === "terminal" || !usual ? null : usual;
     const choose = (key) => { this.pick = key; localStorage.setItem("sheet.pick", key); };
     const tile = (id, icon, label, on, fn, badge = null, twice = null) => v_flex().id(id).role("button").flex_1().min_w(0).h(84).gap(8).items_center().justify_center().rounded(CARD - 2).border_1().cursor_pointer()
       .bg(on ? t.accent + "2e" : "#00000000").border_color(on ? t.accent : t.input + "99").when(!on, (el) => el.hover((s) => s.bg(t.hover)))
@@ -75,24 +77,29 @@ export default class StartSheet extends View {
     const shell = svg("mods/workspace-chrome/terminal.svg").size(24).text_color(t.foreground);
     const agentIcon = usual && (usual.tint ? svg(usual.icon).size(24).text_color(t.foreground) : image(usual.icon).size(24));
     const go = primary(t, "sheet-start", picked ? `Start ${picked.name}` : space ? "New terminal" : "New space", () => this.start(picked));
-    const fold = () => { this.folded = !this.folded; this.chosen = true; localStorage.setItem("sheet.folded", this.folded ? "1" : "0"); };
-    const handle = h_flex().id("sheet-grip").w_full().h(12).mt(-4).items_center().justify_center().cursor_pointer().tooltip(this.folded ? "Show the choices" : "Fold")
-      .on_click((_e, cx) => { fold(); cx.notify(); }).child(grip(t));
-    if (this.folded) return div().size_full().px(12).flex().flex_col().justify_end()
-      .child(sheet(t, "sheet-small").pb(12).gap(8).child(handle)
-        .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).child(go)).child(gear)));
-    return div().size_full().px(12).flex().flex_col().justify_end()
+    const how = claudeLaunch(), set = (change) => setShared("claude.launch", { ...how, ...change });
+    const command = claude ? claudeArgv(["claude"], { machine: space?.machine }).join(" ") : null;
+    // Only where there's no room for the whole box: it opens over the list's share, and closes again.
+    const more = iconButton(t, "sheet-more", `mods/workspace-chrome/${small ? "layers" : "chevron-down"}.svg`, small ? "Choose what to start" : "Close the choices", () => { this.opened = small; }, { size: 32 });
+    if (small) return div().size_full().px(12).pt(4).pb(12).flex().flex_col().justify_end()
+      .child(sheet(t, "sheet-small").p(12).child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).when(Boolean(command), (el) => el.id("sheet-how").tooltip(command)).child(go)).child(more).child(gear)));
+    return div().size_full().px(12).pt(10).pb(12).flex().flex_col().justify_end()
       .child(sheet(t, "sheet").h_full()
-        .child(handle)
         .child(h_flex().items_center().gap(2)
           .child(v_flex().flex_1().min_w(0).gap(1)
             .child(div().text_size(15).font_semibold().text_color(t.foreground).child("New session"))
             .child(div().truncate().text_size(12).text_color(t.muted).child(space ? `In ${space.name}${space.machine ? ` on ${space.machine}` : ""}` : "In a new space")))
-          .child(machine).child(gear))
+          .when(this.folded, (el) => el.child(more)).child(machine).child(gear))
         .child(h_flex().gap(8)
           .child(tile("sheet-shell", shell, "Terminal", !picked, () => choose("terminal"), null, () => this.start(null)))
           .when(Boolean(usual), (el) => el.child(tile("sheet-agent", agentIcon, usual.name.replace(/ Code$/, ""), Boolean(picked), () => choose(usual.key), null, () => this.start(usual))))
           .child(tile("sheet-all", svg("mods/workspace-chrome/layers.svg").size(24).text_color(t.foreground), "See all", false, menu, installed.length > 1 ? installed.length : null)))
+        .when(claude, (el) => el.child(v_flex().gap(7)
+          .when(this.team || how.team, (el) => el.child(chips(t, "sheet-which", [{ id: "claude", label: "Claude", tip: "Your own Claude account (claude)" }, { id: "team", label: "TeamClaude", tip: this.team ? "Through TeamClaude (tclaude)" : "tclaude isn't on this computer" }],
+            how.team ? "team" : "claude", (id) => set({ team: id === "team" }), 30)))
+          .child(chips(t, "sheet-asks", [{ id: "ask", label: "Normal", tip: "Asks before it changes files or runs commands" }, { id: "skip", label: "Skip asking", tip: "--dangerously-skip-permissions: it never asks. Only for folders you'd trust it with." }],
+            how.skip ? "skip" : "ask", (id) => set({ skip: id === "skip" }), 30))
+          .child(div().truncate().px(2).font_family("JetBrains Mono").text_size(10.5).text_color(how.skip ? t.working : t.dim).child(command))))
         .child(go));
   }
 }
