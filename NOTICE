@@ -4,8 +4,8 @@ Copyright 2026 the Zendr authors
 Zendr is made from the code of Herdr, its parent software, by the Herdr authors
 (https://github.com/herdrdev, https://herdr.dev), licensed under the Apache License 2.0:
 
-  app/   herdr-app (the Herdr desktop app) v0.1.18, renamed Zendr, with a new icon
-  core/  herdr-core v0.1.22, with Windows ARM64 changes
+  app/   herdr-app (the Herdr desktop app) v0.1.21, renamed Zendr, with a new icon
+  core/  herdr-core v0.1.23, with Windows ARM64 changes
   tui/   herdr v0.9.5, with a Windows ARM64 build script
 
 Each keeps its own LICENSE and third-party notices (app/THIRD-PARTY-NOTICES,

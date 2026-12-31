@@ -150,7 +150,7 @@ Every session tells you:
 - **what it's doing**: its current task, and a one-line summary read from its screen (*"Running the tests…"*, *"Do you want to apply this edit?"*)
 - **whether it needs you**: <kbd>Needs you</kbd> in red, a spinning **Working**, a green **Done**, or how long it's been quiet
 
-Click a session to jump into it. Drag it into the work area to put it **side by side** with the pane you're in, or **below** it, even from another tab. Right-click to give it a colour. Fold a busy space with its arrow; a folded space still shows how many sessions it has, coloured by the most urgent.
+Click a session to jump into it. Drag it into the work area to put it **side by side** with the pane you're in, or **below** it, even from another tab. Right-click to give it a colour. The sessions hang off their space on a line in its colour. Fold a busy space with its arrow; a folded space still shows how many sessions it has, coloured by the most urgent.
 
 Spaces also say what they're up to: the **ports** their programs listen on (`:5173 :8080`), their branch's **pull request** (`PR #42`), their **session-bridge** status, and their latest unread notification.
 
@@ -188,7 +188,7 @@ A pane whose agent needs you also gets an **attention ring**: a tinted header wi
 
 Running several agents on one job? The **Hub** drawer shows them together, with the **coordinator** apart at the top.
 
-The coordinator is a Claude Code session that plans the work and hands parts of it to the others over the **[session bridge](https://github.com/iddhi-sulakshana/claude-mods/tree/main/claude-session-bridge)**. **Start coordinator** opens one in a new space with its brief.
+The coordinator is a Claude Code session that plans the work and hands parts of it to the others over the **[session bridge](https://github.com/iddhi-sulakshana/claude-mods/tree/main/claude-session-bridge)**. **Start coordinator** opens one with its brief. Turn on **Always on** and it starts with Zendr and works from the hub.
 
 Below the coordinator are every agent's card and the **messages between sessions**. At the bottom is a box for **you** to message the coordinator, one agent or everyone.
 
@@ -278,6 +278,16 @@ Right-click a session, a tab or a hub card, or press <kbd>Ctrl</kbd> <kbd>Shift<
 
 <br clear="right">
 
+### Say what's next while it works
+
+Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>M</kbd> for the **Queue**. Write an agent's next steps while it's busy: each message waits until it's free and then goes in by itself, one after another, never into a question it's asking. Or pick a time. Save the prompts you use often and put them back with a click.
+
+### Zendr by the clock
+
+Closing the window asks whether to **keep Zendr by the clock** or **close it completely**, and warns you first when something is still running. Its icon turns while something runs and shows a red dot when an agent needs you. Click it for a panel with everything that's running, for how long, and a box to message the coordinator.
+
+**Settings → Start and close** can also start Zendr with the computer, in the open or behind its icon, and keep the computer awake while agents work.
+
 ### Warp-style power tools
 
 <p align="center"><img src="docs/screens/commands.png" alt="Command search, open on Ask AI" width="640"></p>
@@ -286,6 +296,7 @@ Right-click a session, a tab or a hub card, or press <kbd>Ctrl</kbd> <kbd>Shift<
 | --- | --- |
 | **Command suggestions** <kbd>→</kbd> or <kbd>Tab</kbd> | As you type at a shell prompt, the command you run most often that starts that way shows in grey after the cursor. <kbd>→</kbd> or <kbd>Tab</kbd> takes it; keep typing to ignore it. Zendr learns from the commands you run (starting from your PowerShell, bash or zsh history), never from agents' prompts, and skips commands that start with a space or look like they hold a password or token. **Clear command suggestions** in the palette forgets them all. |
 | **Command search** <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>R</kbd> | Your shell history and saved workflows, in one searchable list. <kbd>Enter</kbd> pastes the command for you to check; <kbd>Ctrl</kbd> <kbd>Enter</kbd> runs it. |
+| **Tasks** <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>T</kbd> | What the project you're in can run: `package.json` scripts, VS Code's `tasks.json`, Cargo, make and just. |
 | **Workflows** | Saved commands with `{{placeholders}}`. Zendr asks you to fill them in. Save one from history, or edit `workflows.json`. |
 | **Ask AI** <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> | Say what you want (*"find files over 100 MB"*) and Claude Code writes up to three commands for your shell. |
 | **Launch configurations** <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> | Save your open spaces and tabs as a setup. Open it again tomorrow, and your agents start back up in their folders. |
@@ -305,7 +316,9 @@ Right-click a session, a tab or a hub card, or press <kbd>Ctrl</kbd> <kbd>Shift<
 
 **Settings → Claude mods** looks after the three [claude-mods](https://github.com/iddhi-sulakshana/claude-mods) plugins for Claude Code: **Next steps** (suggested next prompts as buttons), the **Session bridge** (sessions message each other; the hub uses it) and the **Model router** (each turn gets a matching reasoning effort). Turn each one on or off (Zendr installs it the first time), and open **Options** to change its settings. New Claude Code sessions pick up the changes.
 
-**Settings → Notifications** sets, for each kind of notification, whether it pops up, plays a sound and goes to the drawer. It also covers do not disturb, how long pop-ups stay, the badge (number, dot or nothing), how many notifications to keep, and whether rings and sidebar lines show.
+**Settings → KV and Telegram** connects [key-vault-for-llm](https://github.com/DFanso/key-vault-for-llm) (your agents use your keys without seeing them) and the [Telegram MCP](https://github.com/iddhi-sulakshana/telegram-mcp), and shows whether each is ready.
+
+**Settings → Notifications** sets, for each kind of notification, whether it pops up, plays a sound (and which) and goes to the drawer. Alerts can also be your system's own notifications, and go to your Telegram Saved Messages. It also covers do not disturb, how long pop-ups stay, the badge (number, dot or nothing), how many notifications to keep, and whether rings and sidebar lines show.
 
 ### Zendr on your phone
 
@@ -316,26 +329,28 @@ The **Zendr app for Android** shows every session on your computers, says which 
 - **When an agent asks a question** (allow this command? 1. Yes 2. No), its choices are buttons.
 - **The key bar** has **Esc**, **Tab**, the arrows, **Enter** and **Ctrl+C**. Send with an empty box presses Enter.
 - **At a shell prompt**, the same command suggestions as on your computer show as you type. Tap one, or press → or Tab on a keyboard.
-- **When it can't connect**, a popup lists what to check (Tailscale on, on this phone and the computer, with the same account, and Zendr open there), says if Tailscale looks off on the phone, and has **Open Tailscale** and **Try again**. A closed session, an unpaired phone, an older Zendr on the computer and Zendr's own errors each get a screen that says what happened and the way out.
+- **When it can't connect**, a popup lists what to check (this phone online, the computer awake, Zendr open there), says if the phone looks offline, and has **Try again**. A closed session, an unpaired phone, an older Zendr on the computer and Zendr's own errors each get a screen that says what happened and the way out.
+- **Alert sounds**: pick one for *needs you* and one for *finished*, from the same sounds Zendr has on the computer, or the phone's own.
 - **The bell** at the top keeps a list of what happened: agents that needed you or finished, and new versions. A dot marks the ones you haven't seen. Tap one to open that session, swipe it away to remove it.
 - **Light or dark**: the moon and sun at the top left switch it, and **About** (ⓘ) can also follow your phone's setting.
 - **New versions** pop up by themselves with what's new and a **Download** button. **About** shows your version, checks for updates and links to the source, the releases and the issue tracker.
 
-Your phone reaches your computer through [Tailscale](https://tailscale.com), a free private network that encrypts everything, so nothing on your computer is opened to the internet.
+Your phone reaches your computer **from any network, with no VPN and no account**. The two find each other by the key in the pairing code, over [iroh](https://github.com/n0-computer/iroh), and talk straight to each other when their networks allow it. When they can't, iroh's free public relays pass the traffic on. It's encrypted end to end either way, so a relay sees only that two devices are talking.
 
 ```mermaid
 flowchart LR
-    phone["📱 Zendr app"] -- "Tailscale (encrypted)" --> pc["💻 Zendr, Settings → Phone"]
+    phone["📱 Zendr app"] -- "encrypted, straight or through a relay" --> pc["💻 Zendr, Settings → Phone"]
     pc --> core["herdr-core: your terminals and agents"]
 ```
 
 **Set it up once:**
-1. Install **Tailscale** on your computer and your phone ([tailscale.com/download](https://tailscale.com/download), free for personal use) and sign in to the same account on both.
-2. Install **Zendr-&lt;version&gt;-android.apk** on your phone.
-3. On your computer, open **Settings → Phone → Show pairing code**.
-4. In the app, tap **Add computer → Scan the code**. The 6-letter code under the QR code shows on both screens; they should match.
+1. Install **Zendr-&lt;version&gt;-android.apk** on your phone.
+2. On your computer, open **Settings → Phone** and turn it on. A code shows there.
+3. In the app, tap **Add computer → Scan the code**. The 6 letters under the QR code show on both screens; they should match.
 
-Add as many computers as you like: pair each one the same way, and the app lists them all with how many sessions need you on each. **Unpair all phones** (on the computer) makes a new code, and phones paired with the old one stop working. The phone connection is off until you show a pairing code, and **Turn off** stops it. It listens only on your computer's Tailscale address (and its local network address if you choose **Allow local network**), and answers only devices on your own tailnet. The pairing token is stored encrypted for your Windows account, and only Settings → Phone can show the code: other mods can't ask for it.
+Add as many computers as you like: pair each one the same way, and the app lists them all with how many sessions need you on each. **Another computer** works too: copy the pairing link there and paste it in its **Settings → Phone → Open another computer**, and these sessions open in its browser. On an iPhone, the browser page works on the same network or over Tailscale.
+
+The phone connection is off until you turn it on. A new code unpairs every device. The pairing token is stored encrypted for your Windows account, and only Settings → Phone can show the code: other mods can't ask for it.
 
 ### Community add-ons, off until you want them
 
@@ -424,6 +439,9 @@ Every add-on ships unchanged with its author's licence (`config/addons/<name>/LI
 | <kbd>Ctrl</kbd> <kbd>F</kbd> | Search the code of the repo you're in (<kbd>Tab</kbd> switches between the two) |
 | <kbd>→</kbd> or <kbd>Tab</kbd> | Take the grey command suggestion at a shell prompt |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>R</kbd> | Command search |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>T</kbd> | The project's tasks |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>M</kbd> | Queue a message for an agent |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>H</kbd> | Overview: every session, and Settings in full |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> | Ask AI for a command |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> | Launch configurations |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd> | Command palette: every command, by name |
@@ -432,6 +450,8 @@ Every add-on ships unchanged with its author's licence (`config/addons/<name>/LI
 | <kbd>Ctrl</kbd> <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom the whole app in / out / back |
 
 Change any of them in `%USERPROFILE%\.config\herdr-app\keys.json`.
+
+**Pasting a picture:** copy one and press <kbd>Ctrl</kbd> <kbd>V</kbd> in a terminal. Zendr saves it and pastes its path, which Claude Code and other agents attach as the picture.
 
 ## 🧠 How it works
 
@@ -502,8 +522,8 @@ Already have Herdr? `.\config\install.ps1` adds only Zendr's mods, layout and sh
 
 | Folder | What it is | Made from |
 | --- | --- | --- |
-| `app/` | The Zendr desktop app (Rust, GPUI, Direct3D) | [herdr-app](https://github.com/herdrdev/herdr-app) v0.1.18 |
-| `core/` | herdr-core and its CLI `hc`, which run the terminals | [herdr-core](https://github.com/herdrdev/herdr-core) v0.1.22, with Windows ARM64 fixes |
+| `app/` | The Zendr desktop app (Rust, GPUI, Direct3D) | [herdr-app](https://github.com/herdrdev/herdr-app) v0.1.21 |
+| `core/` | herdr-core and its CLI `hc`, which run the terminals | [herdr-core](https://github.com/herdrdev/herdr-core) v0.1.23, with Windows ARM64 fixes |
 | `tui/` | herdr, Herdr's terminal UI, with a Windows ARM64 build script | [herdr](https://github.com/herdrdev/herdr) v0.9.5 |
 | `config/` | Zendr's mods, layout, shortcuts and `install.ps1` | New, and clones of Herdr's built-in mods |
 | `packaging/` | The installer that goes in each release zip | New |
@@ -525,11 +545,14 @@ git subtree pull --prefix=core https://github.com/herdrdev/herdr-core master --s
 
 ## 💚 Thanks
 
-Zendr stands on two projects:
+Zendr is made by [Ruchira Edirisinghe](https://ruchiraedirisinghe.com) and stands on the work of others:
 
 - **[Herdr](https://herdr.dev)** ([herdrdev](https://github.com/herdrdev)) is the software Zendr is made from. Herdr does the hard part: terminals that keep running in a background core, agent status, spaces and tabs, the mod system and the GPU-rendered UI. Zendr is Herdr's desktop app, renamed, with a new face and a set of mods.
 - **[cmux](https://cmux.com)** by Manaflow inspired the notifications, attention rings, the sidebar's status lines and agent summaries. No cmux code is included.
 - **[Warp](https://www.warp.dev)** inspired command suggestions, command search, workflows, Ask AI and launch configurations. No Warp code is included.
+- **[Iddhi Sulakshana](https://github.com/iddhi-sulakshana)** made [claude-mods](https://github.com/iddhi-sulakshana/claude-mods), whose session bridge the hub and the coordinator run on, and the [Telegram MCP](https://github.com/iddhi-sulakshana/telegram-mcp).
+- **[Leo Felcianas](https://github.com/DFanso)** made [key-vault-for-llm](https://github.com/DFanso/key-vault-for-llm), the KV in Settings.
+- **[iroh](https://github.com/n0-computer/iroh)** by n0 connects your devices.
 - **The Herdr community**: the authors of the add-ons in Settings → Claude tools and Settings → Add-ons, each credited above and in its `NOTICE.md`.
 
 ## License
