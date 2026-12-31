@@ -12,7 +12,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState } from "gpui-base";
 import { spaces, machines, panes, terminals, agents, run, openOverlay, closeOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
-import { CARD, HUES, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips } from "./ui.js";
+import { CARD, HUES, ink, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips } from "./ui.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -30,6 +30,26 @@ const RAIL_CELL = 40;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
+// The two lists as two buttons that can't be mistaken for each other: Sessions is a blue box
+// with a terminal in it, Agents a violet pill with people. The one you're on is filled in.
+function viewButtons(t, on, counts, waiting, pick) {
+  const button = (id, label, icon, hue, radius) => {
+    const here = on === id, n = counts[id], alert = id === "agents" && waiting;
+    return h_flex().id(`sessions-view-${id}`).role("tab").aria_selected(here).relative().h(34).pl(9).pr(n ? 6 : 11).gap(6).items_center().flex_none().rounded(radius).cursor_pointer()
+      .border_1().border_color(here ? hue + "b0" : t.border).text_size(13.5).font_semibold().text_color(here ? t.foreground : t.muted)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { pick(id); cx.notify(); })
+      .when(!here, (el) => el.hover((s) => s.bg(hue + "1c").border_color(hue + "66").text_color(t.foreground)))
+      .child(div().id(`sessions-view-${id}-fill`).absolute().inset_0().rounded(radius - 1).bg(hue + "3a").opacity(here ? 1 : 0).transition("opacity", 180))
+      .child(svg(icon).size(15).flex_none().text_color(hue))
+      .child(label)
+      .when(n > 0, (el) => el.child(div().flex_none().min_w(20).h(20).px(6).rounded(Math.min(radius, 10) - 3 + (radius > 12 ? 3 : 0)).flex().items_center().justify_center()
+        .bg(alert ? t.blocked : hue + (here ? "" : "33")).text_size(11.5).font_bold().text_color(alert ? ink(t.blocked) : here ? ink(hue) : t.foreground).child(n > 99 ? "99+" : String(n))));
+  };
+  return h_flex().flex_none().gap(8).items_center()
+    .child(button("sessions", "Sessions", "mods/workspace-chrome/terminal.svg", t.accent, 9))
+    .child(button("agents", "Agents", "mods/hub/users.svg", HUES.ansi5, 17));
+}
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
@@ -956,11 +976,10 @@ export default class Spaces extends View {
     const shown = this.view === "agents" ? this.agentRows(t) : list;
     const nothing = this.query && !(this.view === "agents" ? shown.length : sp.some(w => this.matches(w.name, ...(w.tabs ?? []).map(tab => sessionName(tab, leadPanes(panes()).get(tab.id))))));
     return v_flex().size_full().min_h(0).text_size(13)
-      .child(h_flex().flex_none().h(44).pl(16).pr(10).items_center().justify_between()
-        .child(textTabs(t, "sessions-view", views
-          ? [{ id: "sessions", label: "Sessions", count: feature("session_counts") ? this.sessionCount(sp) : 0 }, { id: "agents", label: "Agents", count: waiting || (feature("session_counts") ? crew : 0), tone: waiting ? "blocked" : null }]
-          : [{ id: "sessions", label: nesting() ? "Sessions" : "Spaces", count: feature("session_counts") ? (nesting() ? this.sessionCount(sp) : sp.length) : 0 }],
-          this.view, (id) => { this.view = id; localStorage.setItem("sessions.view", id); }, 19, 16))
+      .child(h_flex().flex_none().h(44).pl(views ? 12 : 16).pr(10).items_center().justify_between()
+        .child(views ? viewButtons(t, this.view, { sessions: feature("session_counts") ? this.sessionCount(sp) : 0, agents: waiting || (feature("session_counts") ? crew : 0) }, waiting > 0,
+          (id) => { this.view = id; localStorage.setItem("sessions.view", id); })
+          : textTabs(t, "sessions-view", [{ id: "sessions", label: nesting() ? "Sessions" : "Spaces", count: feature("session_counts") ? (nesting() ? this.sessionCount(sp) : sp.length) : 0 }], "sessions", () => {}, 19, 16))
         .child(iconButton(t, "space-new", "mods/workspace-chrome/plus.svg", "New space", () => run("space.new"), { size: 32 })))
       .when(nesting(), el => el.child(div().flex_none().px(12).pt(4).pb(12)
         .child(well(t, "sessions-find", this.filter, { focused: this.filtering, height: 38, extra: this.query
