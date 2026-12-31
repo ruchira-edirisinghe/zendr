@@ -3,10 +3,11 @@
 // double-click, "Open full file" beside the terminal or "In tab"), and to keep listing the
 // space's repo while a code view has the focus.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, InputState, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, run, setShared, layout } from "herdr";
 // File-type icons, shared with the code view.
 import { fileIcon } from "./lang.js";
+import { CARD, CONTROL, bone, empty, iconButton, outline, panelHead, primary, well } from "./ui.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -107,7 +108,7 @@ function diffRows(lines) {
 export default class Changes extends View {
   init(_props, cx) {
     this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
-    this.input = InputState.new({ placeholder: "Commit message" });
+    this.input = InputState.new({ placeholder: "What changed?" });
     this.input.on("change", (_e, cx) => {
       const hadMessage = Boolean(this.message.trim());
       this.message = this.input.value();
@@ -338,44 +339,47 @@ export default class Changes extends View {
     else this.refreshIfDue(cx);
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
-    return v_flex().id("changes").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13).track_focus(this.handle)
+    const n = this.files.length, waiting = this.loading && !n && !this.error;
+    const file = (f) => {
+      const parts = f.path.split("/"), name = parts.pop(), on = this.open === f.path, icon = fileIcon(f.path);
+      return h_flex().id(`change-${f.path}`).h(36).flex_none().px(10).gap(9).items_center().rounded(CONTROL).cursor_pointer()
+        .when(on, (e) => e.bg(t.selected)).hover((s) => s.bg(on ? t.selected : t.hover)).on_click((e, cx) => e.click_count >= 2 ? this.openFull(f.path) : this.pick(f.path, cx))
+        .child(svg(icon.icon).size(16).flex_none().text_color(icon.color))
+        .child(h_flex().flex_1().min_w(0).gap(7).items_center().child(div().max_w(220).min_w(0).flex_none().truncate().font_medium().child(name)).child(div().min_w(0).truncate().text_size(12).text_color(t.dim).child(parts.join("/"))))
+        .when(f.add > 0, (e) => e.child(div().flex_none().text_size(12).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().flex_none().text_size(12).text_color(t.ansi1).child(`−${f.del}`)))
+        .child(div().w(12).flex_none().text_center().text_size(11.5).font_bold().text_color(f.status === "A" ? t.ansi2 : f.status === "M" ? t.blocked : t.ansi1).tooltip({ A: "Added", M: "Modified", D: "Deleted", U: "Conflict" }[f.status] ?? "").child(f.status))
+        .child(iconButton(t, `full-${f.path}`, "mods/review-changes/maximize.svg", "Open the whole file (or double-click)", () => this.openFull(f.path), { size: 26, glyph: 13 }));
+    };
+    return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
       })
-      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(div().font_semibold().child("Changes"))
-        .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
-        .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
+      .child(panelHead(t, "Changes", n ? `${n} file${n === 1 ? "" : "s"}, ${add} line${add === 1 ? "" : "s"} added, ${del} removed` : waiting ? "Looking…" : "What you haven't committed yet", [
+        iconButton(t, "changes-close", "mods/workspace-chrome/x.svg", "Close", () => run("layout.hide", { id: "panel" }))]))
+      .when(waiting, (e) => e.child(v_flex().px(10).gap(4).children(Array.from({ length: 5 }, (_, i) => h_flex().h(36).px(10).gap(10).items_center()
+        .child(bone(t, `ch-i${i}`, 16, 16, i, 5)).child(bone(t, `ch-n${i}`, 90 + (i * 41) % 110, 10, i))))))
+      .when(!n && !waiting, (e) => e.child(empty(t, "mods/changes/changes.svg", this.error ? "Can't read the changes" : this.root ? "All committed" : "No folder here", this.error || (this.root ? "Files you or an agent change show up here, with what changed in each." : "Open a terminal in a project folder to see its changes."))))
       // overflow_y_scrollbar() wraps the list, so its flex sizing never reached the panel's layout.
-      .child(div().flex_1().min_h(44).max_h(this.files.length * 28 + 12).relative().border_b(1).border_color(t.border)
-        .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(6).children(this.files.map((f) => {
-        const parts = f.path.split("/"), name = parts.pop();
-        return h_flex().id(`change-${f.path}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((e, cx) => e.click_count >= 2 ? this.openFull(f.path) : this.pick(f.path, cx))
-          .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.blocked).child(f.status))
-          .child(svg(fileIcon(f.path).icon).size(14).flex_none().text_color(fileIcon(f.path).color))
-          .child(h_flex().flex_1().min_w(0).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))
-          .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
-          .child(div().id(`full-${f.path}`).w(18).h(18).flex().flex_none().items_center().justify_center().rounded(4).text_size(12).text_color(t.dim).cursor_pointer()
-            .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Open the whole file (or double-click)").on_click((_e, cx) => { cx.stop_propagation(); this.openFull(f.path); })
-            .child(svg("mods/review-changes/maximize.svg").size(12)));
-      })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
-        .child(Scrollbar.vertical("changes-list").absolute().inset_0()))
-      .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
-      .when(Boolean(this.open), (e) => e.child(h_flex().h(30).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border).text_size(11)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.open ?? ""))
-        .child(div().id("open-full").h(22).px(8).flex().items_center().rounded(6).border_1().border_color(t.border).cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.openFull(this.open)).child("Open full file ◫"))
-        .child(div().id("open-full-tab").h(22).px(8).flex().items_center().rounded(6).border_1().border_color(t.border).cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.openFullTab(this.open)).child("In tab ⤢"))))
-      .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-        .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
-          .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
-        .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
-        .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim).child("Select a file to view its changes"))))
-      .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
-      .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
-        .child(div().id("commit-message").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(div().id("commit").h(32).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit")));
+      .when(n > 0, (e) => e.child(div().flex_1().min_h(48).max_h(n * 36 + 8).relative()
+        .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().px(6).pb(6).children(this.files.map(file)))
+        .child(Scrollbar.vertical("changes-list").absolute().inset_0())))
+      .when(this.limited, el => el.child(div().px(16).py(4).text_size(12).text_color(t.dim).child("Showing the first 1,000 changed files")))
+      // What changed in the picked file, on the terminal's own dark surface.
+      .when(n > 0, (e) => e.child(v_flex().flex_1().min_h(0).mx(6).rounded(CARD).overflow_hidden().bg(t.background)
+        .when(Boolean(this.open), (e) => e.child(h_flex().flex_none().pl(14).pr(7).py(7).gap(6).items_center().text_size(12.5)
+          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(this.open ?? ""))
+          .child(outline(t, "open-full", "Full file", () => this.openFull(this.open), { height: 28 }))
+          .child(outline(t, "open-full-tab", "In a tab", () => this.openFullTab(this.open), { height: 28 }))))
+        .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+          .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
+            .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
+              (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
+          .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
+          .when(!this.open, (e) => e.child(div().absolute().top(14).px(16).text_size(12.5).text_color(t.dim).child("Pick a file to see what changed in it."))))))
+      .when(!n, (e) => e.child(div().flex_1()))
+      .when(Boolean(this.note), (e) => e.child(div().px(16).py(6).text_size(12.5).text_color(t.ansi1).child(this.note)))
+      .when(n > 0, (e) => e.child(v_flex().flex_none().px(6).pt(10).pb(8).gap(8)
+        .child(well(t, "commit-message", this.input, { icon: null, focused: this.typing }))
+        .child(primary(t, "commit", this.busy ? "Committing…" : enabled || n === 0 ? `Commit ${n} file${n === 1 ? "" : "s"}` : "Write a message to commit", (cx) => this.commit(cx), { off: !enabled && !this.busy, busy: this.busy }))));
   }
 }
