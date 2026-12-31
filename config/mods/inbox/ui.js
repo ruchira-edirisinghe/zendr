@@ -13,6 +13,12 @@ export const CARD = 14, CONTROL = 10, MARK = 8;
 export const HUES = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 export const hue = (c) => (c ? HUES[c] ?? (String(c).startsWith("#") ? c : null) : null);
 
+// Text that reads on a colour: near-black on a light one, white on a dark one.
+export function ink(hex) {
+  const n = parseInt(String(hex).slice(1, 7), 16);
+  return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 140 ? "#0b0b0d" : "#ffffff";
+}
+
 // Settings → Features: each on unless turned off.
 export const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
 
@@ -51,12 +57,12 @@ export function textTabs(t, id, items, on, pick, size = 20, gap = 20) {
 
 // A number beside a word. tone: a theme colour name when it matters ("blocked").
 export const count = (t, n, tone) => div().flex_none().min_w(20).h(20).px(6).rounded(10).flex().items_center().justify_center()
-  .bg(tone ? t[tone] : t.raised).text_size(11.5).font_semibold().text_color(tone ? "#0b0b0d" : t.muted).child(n > 99 ? "99+" : String(n));
+  .bg(tone ? t[tone] : t.raised).text_size(11.5).font_semibold().text_color(tone ? ink(t[tone]) : t.muted).child(n > 99 ? "99+" : String(n));
 
 // Where you type: a dark well. `extra` goes at its end (a shortcut, a clear button).
 export function well(t, id, input, { icon = "mods/workspace-chrome/search.svg", focused = false, height = 40, size = 13.5, extra = null } = {}) {
   return h_flex().id(id).w_full().min_w(0).h(height).px(13).gap(10).items_center().rounded(CONTROL).bg(t.background)
-    .border_1().border_color(focused ? t.accent : t.background)
+    .border_1().border_color(focused ? t.accent : t.background === t.raised ? t.border : t.background)
     .cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .when(Boolean(icon), (el) => el.child(svg(icon).size(16).flex_none().text_color(t.dim)))
     .child(div().flex_1().min_w(0).child(Input.new(input).h_full().text_size(size).text_color(t.foreground)))
