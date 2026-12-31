@@ -10,17 +10,9 @@
 // bridge.status label its terminal carries), and its latest unread notification.
 
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, terminals, agents, run, openOverlay, closeOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
+import { v_flex, h_flex, ScrollHandle, InputState } from "gpui-base";
+import { spaces, machines, panes, terminals, agents, run, openOverlay, closeOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
+import { CARD, HUES, find, row, tile, pic, chips, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS } from "./ui.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -31,10 +23,10 @@ function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
-const rowHeight = ({ tree }, meta) => (tree ? 32 : 36) + (meta ? 16 : 0);
+const rowHeight = ({ tree }, meta) => (tree ? 34 : 40) + (meta ? 17 : 0);
 // Listening TCP ports under each root process (its whole process tree), as JSON {pid: [port]}.
 const PORTS_PS = (roots) => `$kids=@{};foreach($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId){$kids[[int]$p.ParentProcessId]+=@([int]$p.ProcessId)};$listen=@{};foreach($l in (netstat -ano -p TCP)+(netstat -ano -p TCPv6)){if($l -match '^\\s*TCP\\s+\\S+:(\\d+)\\s+\\S+\\s+LISTENING\\s+(\\d+)'){$listen[[int]$Matches[2]]+=@([int]$Matches[1])}};$out=@{};foreach($r in @(${roots.join(",")})){$ports=@();$todo=New-Object System.Collections.Generic.Queue[int];$todo.Enqueue($r);$seen=@{};while($todo.Count){$x=$todo.Dequeue();if($seen.ContainsKey($x)){continue};$seen[$x]=1;if($listen.ContainsKey($x)){$ports+=$listen[$x]};if($kids.ContainsKey($x)){foreach($k in $kids[$x]){$todo.Enqueue($k)}}};$out["$r"]=@($ports|Where-Object{$_}|Sort-Object -Unique)};$out|ConvertTo-Json -Compress`;
-const RAIL_CELL = 32;
+const RAIL_CELL = 40;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
@@ -66,7 +58,7 @@ async function both(a, b) {
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
-const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+const MARK = HUES;
 
 // Keep the whole leading emoji in the avatar (same rule in spaces and picker).
 // Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
@@ -165,9 +157,24 @@ function summarize(screen, status) {
   return said ?? step ?? null;
 }
 
-function since(ms) {
-  const m = Math.floor(Math.max(0, Date.now() - ms) / 60000);
-  return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+// The numbered answers a blocked agent offers ("1. Yes"), at most four: their digit answers it.
+const OPTION = /^[\s│|]*(?:[❯>›▶]\s*)?([1-9])[.)]\s+(\S.*?)[\s│|]*$/u;
+function answers(screen) {
+  let list = [];
+  for (const line of screen.split(/\r?\n/).slice(-40)) {
+    const m = OPTION.exec(line);
+    if (!m) continue;
+    if (Number(m[1]) === 1) list = [];
+    if (Number(m[1]) === list.length + 1) list.push({ id: m[1], text: m[2] });
+  }
+  return list.length > 1 ? list.slice(0, 4) : [];
+}
+// "Yes, and don't ask again" → "Yes, always": short enough for a chip.
+function shortAnswer(text) {
+  if (/^yes\b.*(don.?t ask|do not ask|always|allow all|auto)/i.test(text)) return "Always";
+  if (/^yes\b/i.test(text)) return "Yes";
+  if (/^no\b/i.test(text)) return "No";
+  return text.split(/[,(.]/)[0].slice(0, 14);
 }
 
 export default class Spaces extends View {
@@ -206,7 +213,18 @@ export default class Spaces extends View {
     this.refreshPorts(cx);
     cx.timer.every(20000, cx => { if (window()?.active !== false) this.refreshPorts(cx); });
     cx.timer.every(30000, cx => this.refreshPrs(cx));
-    this.summaries = {}; // address -> { key, text }
+    this.summaries = {}; // address -> { key, text, options }
+    this.stats = {}; // where() -> { files, add, del }: what isn't committed there
+    cx.timer.every(8000, cx => this.readStat(cx));
+    this.readStat(cx);
+    this.view = localStorage.getItem("sessions.view") === "agents" ? "agents" : "sessions";
+    this.filter = InputState.new({ placeholder: "Find a session" });
+    this.filter.on("change", (_e, cx) => { this.query = this.filter.value().trim().toLowerCase(); cx.notify(); });
+    this.filter.on("focus", (_e, cx) => { this.filtering = true; cx.notify(); });
+    this.filter.on("blur", (_e, cx) => { this.filtering = false; cx.notify(); });
+    this.query = "";
+    this.started = Date.now();
+    cx.timer.after(2500, cx => cx.notify());
     try { this.foldedSpaces = new Set(JSON.parse(localStorage.getItem("sessions.folded") ?? "[]")); } catch { this.foldedSpaces = new Set(); }
     cx.timer.every(3000, cx => { if (nesting()) this.readSummaries(cx); });
     cx.timer.every(30000, cx => cx.notify()); // "5m" keeps moving.
@@ -224,29 +242,42 @@ export default class Spaces extends View {
         if (this.summaries[a.address]?.key === key) continue;
         const r = await hc(["read", a.address, "--lines", "80"]).catch(() => null);
         const text = r?.code === 0 ? summarize(r.stdout, a.status) : null;
-        if (text !== (this.summaries[a.address]?.text ?? null)) changed = true;
-        this.summaries[a.address] = { key, text };
+        const options = r?.code === 0 && a.status === "blocked" ? answers(r.stdout) : [];
+        const was = this.summaries[a.address];
+        if (text !== (was?.text ?? null) || JSON.stringify(options) !== JSON.stringify(was?.options ?? [])) changed = true;
+        this.summaries[a.address] = { key, text, options };
       }
       if (changed) {
         setShared("agents.summaries", Object.fromEntries(Object.entries(this.summaries).map(([k, v]) => [k, v.text])));
+        setShared("agents.answers", Object.fromEntries(Object.entries(this.summaries).filter(([, v]) => v.options.length)
+          .map(([k, v]) => [k, v.options.map(o => ({ ...o, label: shortAnswer(o.text) }))])));
         cx.notify();
       }
     } finally { this.reading = false; }
   }
 
-  // What a session is doing, in a word (and colour, and a shape: never colour alone).
-  statusBadge(t, status) {
-    if (status === "blocked") return div().flex_none().px(6).h(18).rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
-    if (status === "working") return h_flex().flex_none().gap(4).items_center().text_size(11).text_color(t.working)
-      .child(svg("mods/workspace-chrome/spinner.svg").size(11).spin(900)).child("Working");
-    if (status === "done") return h_flex().flex_none().gap(4).items_center().text_size(11).text_color(t.done)
-      .child(div().size(7).rounded(4).bg(t.done)).child("Done");
-    return null;
+  // What isn't committed where you are, for the open card: files and lines.
+  async readStat(cx) {
+    if (this.stating || window()?.active === false) return;
+    const s = spaces().find(x => x.active);
+    if (!s) return;
+    const key = where(s, panes());
+    if (!this.git[key]) return;
+    this.stating = true;
+    try {
+      const [on, cwd] = JSON.parse(key);
+      const r = await exec("git", ["--no-optional-locks", "diff", "HEAD", "--shortstat"], { cwd, on, timeout: 10000 }).catch(() => null);
+      if (r?.code !== 0) return;
+      const n = (re) => Number(re.exec(r.stdout)?.[1] ?? 0);
+      const next = { files: n(/(\d+) files? changed/), add: n(/(\d+) insertion/), del: n(/(\d+) deletion/) };
+      if (JSON.stringify(next) !== JSON.stringify(this.stats[key])) { this.stats[key] = next; cx.notify(); }
+    } finally { this.stating = false; }
   }
 
-  // One session under its space: icon, name, what it's doing, its state. Click goes there;
-  // right-click colours it.
-  session(w, tab, lead, agent, t, multi = false) {
+  // One session: its program, name and what it's doing. The one you're in is lighter with a
+  // blue edge, and opens to its branch, changes and ports, and the answers it waits for.
+  // Click goes there; right-click colours it; dragging it places it beside another.
+  session(w, tab, lead, agent, t, multi = false, i = 0) {
     const address = lead?.terminal ?? null;
     const status = agent?.status ?? (multi ? lead?.status : null) ?? tab.status ?? null;
     const on = w.active && tab.active && (!multi || Boolean(lead?.focused));
@@ -256,20 +287,24 @@ export default class Spaces extends View {
       ? (shared("agents.summaries") ?? {})[agent.address] ?? (shared("inbox.log") ?? []).find(e => e.terminal === agent.address && e.body)?.body ?? null
       : null;
     const prog = lead?.program;
-    const pic = prog?.icon ? (prog.tint ? svg(prog.icon).size(15).flex_none().text_color(t.foreground) : image(prog.icon).w(15).h(15).flex_none())
-      : svg("mods/workspace-chrome/terminal.svg").size(14).flex_none().text_color(t.muted);
-    const badge = this.statusBadge(t, status);
     const at = tab.changed_at ?? tab.settled_at;
-    const quiet = !on && (status === "idle" || !status);
-    return h_flex()
-      .id(`session-${multi ? lead.pane : tab.id}`)
+    const dense = feature("compact_sessions") && (shared("zendr.features") ?? {}).compact_sessions === true;
+    const folder = (lead?.cwd || w.folder || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+    const said = summary ?? (agent ? prog?.name : [prog?.name && prog.name !== name ? prog.name : null, folder].filter(Boolean).join(" · "));
+    const away = this.view === "agents" ? w.name : null;
+    const replies = status === "blocked" && address ? (shared("agents.answers") ?? {})[address] ?? [] : [];
+    const place = on && !dense ? where(w, panes()) : null, g = place ? this.git[place] : null, stat = place ? this.stats[place] : null;
+    const ports = on && !dense && feature("space_details") ? this.ports[w.id] ?? [] : [];
+    const facts = [
+      g?.branch && fact(t, "Branch", g.branch),
+      stat && stat.files > 0 && fact(t, "Changes", h_flex().gap(7).child(div().text_color(t.done).child(`+${stat.add}`)).child(div().text_color(t.blocked).child(`−${stat.del}`))
+        .child(div().text_color(t.foreground).child(`${stat.files} file${stat.files === 1 ? "" : "s"}`))),
+      ports.length > 0 && fact(t, ports.length === 1 ? "Port" : "Ports", ports.slice(0, 4).map(p => `:${p}`).join("  ")),
+    ].filter(Boolean);
+    return row(t, `session-${multi ? lead.pane : tab.id}`, on).cursor_pointer()
+      .px(dense ? 9 : 11).py(dense ? 7 : 10).gap(10)
       .when(this.drag?.started && this.drag.terminal === address, el => el.opacity(0.5))
-      .pl(10).pr(10)
-      .when(Boolean(summary), el => el.py(8)).when(!summary, el => el.h(34))
-      .flex_none().gap(10).items_center().rounded(8).cursor_pointer()
-      .when(!tint, el => el.when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover)))
-      .when(Boolean(tint), el => el.border_1().bg(tint + (on ? "42" : "14")).border_color(on ? tint + "cc" : "#00000000")
-        .hover(s => s.bg(tint + (on ? "4d" : "2e"))))
+      .when(status === "blocked" && !on, el => el.border_color(t.blocked + "99"))
       .tooltip(`${name}${status === "blocked" ? " needs you" : ""}. Click to go there${address ? ", drag it into the work area to put it beside the one you're in" : ""}${address && feature("session_colors") ? ", right-click to colour it" : ""}.`)
       // Pressed: a drag may start (see the list's mouse move); a click goes there.
       .when(Boolean(address), el => el.on_mouse_down("left", (e) => {
@@ -286,34 +321,52 @@ export default class Spaces extends View {
         cx.stop_propagation();
         openOverlay({ mod: "session-color", kind: "popup", width: 268, props: { kind: "agent", id: address, name } });
       }))
-      .child(pic)
-      .child(v_flex().flex_1().min_w(0).gap(3)
-        .child(div().truncate().text_size(13).text_color(quiet ? t.muted : t.foreground).when(on, el => el.font_medium()).child(name))
-        .when(Boolean(summary), el => el.child(div().truncate().text_size(11.5).text_color(status === "blocked" ? t.blocked : t.dim).child(summary))))
-      .when(Boolean(badge), el => el.child(badge))
-      .when(!badge && Boolean(at), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(since(at))));
+      .child(h_flex().gap(dense ? 9 : 11).items_center()
+        // The session's own colour is its tile's.
+        .child(tile(t, pic(t, prog, dense ? 14 : 18), dense ? 24 : 36, tint ? tint + "40" : on ? t.canvas : t.canvas))
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(h_flex().gap(8).items_center()
+            .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(name))
+            .when(status === "working" || status === "blocked" || status === "done", el => el.child(state(t, status, 11.5)))
+            .when(!(status === "working" || status === "blocked" || status === "done") && Boolean(at), el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(since(at)))))
+          .when(!dense, el => el.child(div().truncate().text_size(12).text_color(status === "blocked" ? t.blocked : t.muted)
+            .child([away, said || WORDS[status] || "Terminal"].filter(Boolean).join(" · "))))))
+      .when(facts.length > 0, el => el.child(v_flex().gap(7).pt(1).children(facts)))
+      .when(replies.length > 0, el => el.child(chips(t, `answer-${address}`, replies.map(o => ({ id: o.id, label: o.label, tip: `${o.text} (presses ${o.id} in the terminal)` })), null,
+        (id) => { hc(["keys", address, id]).catch(() => {}); })));
   }
 
-  // A space and, unless folded, its sessions.
+  matches(...texts) { return !this.query || texts.some(x => (x ?? "").toLowerCase().includes(this.query)); }
+
+  // A space and, unless folded, its sessions. While you're looking for one, only what matches.
   block(r, t, leads, byPane, byTab) {
-    const head = this.row(r, t);
-    if (!nesting()) return head;
     const tabs = r.w.tabs ?? [];
-    // Spaces after the first are set apart by a divider and some room.
-    const group = v_flex().flex_none().gap(6).pb(12).when(r.i > 0, el => el.child(div().h(1).mx(4).mb(8).flex_none().bg(t.border)));
-    if (!tabs.length || this.foldedSpaces.has(r.w.id)) return group.child(head);
-    // The sessions hang off a guide line in the space's own colour, under its badge.
-    return group
-      .child(head)
-      .child(v_flex().flex_none().ml(19).pl(9).gap(5).border_l(2).border_color(spaceFill(r.w, t) + "70")
-        // One row per running terminal: a tab split into several shows each of them, the top
-        // bar keeps its tabs.
-        .children(tabs.flatMap(tab => {
-          const own = byTab.get(tab.id) ?? [];
-          if (own.length > 1) return own.map(p => this.session(r.w, tab, p, byPane.get(p.terminal) ?? null, t, true));
-          const lead = leads.get(tab.id);
-          return [this.session(r.w, tab, lead, lead?.terminal ? byPane.get(lead.terminal) : null, t)];
-        })));
+    if (!nesting()) return this.row(r, t);
+    const rows = tabs.flatMap(tab => {
+      const own = byTab.get(tab.id) ?? [];
+      // One row per running terminal: a tab split into several shows each of them, the top
+      // bar keeps its tabs.
+      if (own.length > 1) return own.map(p => ({ tab, lead: p, multi: true }));
+      return [{ tab, lead: leads.get(tab.id), multi: false }];
+    });
+    const whole = this.matches(r.w.name);
+    const shown = whole ? rows : rows.filter(x => this.matches(x.multi ? paneName(x.lead) : sessionName(x.tab, x.lead), x.lead?.program?.name, x.lead?.cwd));
+    if (this.query && !whole && !shown.length) return null;
+    const group = v_flex().id(`group-${r.w.id}`).flex_none().gap(7).pb(14).child(this.row(r, t));
+    if (!shown.length || (!this.query && this.foldedSpaces.has(r.w.id))) return group;
+    return group.children(shown.map((x, i) => this.session(r.w, x.tab, x.lead, x.lead?.terminal ? byPane.get(x.lead.terminal) ?? null : null, t, x.multi, i)));
+  }
+
+  // Every agent, whatever space it's in: those waiting for you first.
+  agentRows(t) {
+    const RANK = { blocked: 0, done: 1, working: 2, idle: 3 };
+    const all = panes(), sp = spaces();
+    return agents().map(a => {
+      const w = sp.find(s => s.id === a.space), tab = w?.tabs?.find(x => x.id === a.tab), lead = all.find(p => p.terminal === a.address);
+      return w && tab ? { a, w, tab, lead } : null;
+    }).filter(x => x && this.matches(sessionName(x.tab, x.lead), x.w.name, x.lead?.program?.name))
+      .sort((x, y) => (RANK[x.a.status] ?? 4) - (RANK[y.a.status] ?? 4))
+      .map((x, i) => this.session(x.w, x.tab, x.lead, x.a, t, false, i));
   }
 
   // Ports: each local terminal's process (hc get), then one PowerShell look at every
@@ -631,7 +684,7 @@ export default class Spaces extends View {
     const leads = leadPanes(all);
     const byTab = terminalPanes(all);
     const byPane = new Map(agents().map(a => [a.address, a]));
-    const draw = (r) => (collapsed ? this.compact(r, t) : this.block(r, t, leads, byPane, byTab));
+    const draw = (r) => (collapsed ? this.compact(r, t) : this.block(r, t, leads, byPane, byTab)) ?? div().id(`none-${r.w.id}`);
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -644,7 +697,7 @@ export default class Spaces extends View {
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
-      if (loading(null) && !rows.length) return [loadingRow(null)];
+      if (loading(null) && !rows.length) return collapsed ? [loadingRow(null)] : [boneRows(t, "sessions-loading", 4)];
       this.activeAt = rows.findIndex(r => r.w.active);
       return rows.map(draw);
     }
@@ -715,7 +768,7 @@ export default class Spaces extends View {
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every space is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.
-  gitTail(g, tree, name, t) {
+  gitTail(g, tree, name, t, bare = false) {
     const raw = g.branch ?? "detached";
     const fullName = name.toLowerCase();
     const emoji = EMOJI.exec(name)?.[0];
@@ -726,7 +779,7 @@ export default class Spaces extends View {
     };
     const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
     const repo = tree || same(g.name) ? "" : g.name;
-    const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
+    const where = bare ? "" : [repo, branch].filter(Boolean).join(" \u00b7 ");
     return h_flex()
       .flex_auto()
       .min_w(where ? SIDE_MIN : 0)
@@ -746,7 +799,7 @@ export default class Spaces extends View {
     const folded = nest && this.foldedSpaces.has(w.id);
     const RANKS = { blocked: 3, done: 2, working: 1 };
     const top = folded ? (w.tabs ?? []).map(c => c.status).reduce((m, s) => ((RANKS[s] ?? 0) > (RANKS[m] ?? 0) ? s : m), null) : null;
-    const chevron = div().id(`space-fold-${w.id}`).flex_none().size(18).flex().items_center().justify_center().rounded(4).text_color(t.dim)
+    const chevron = div().id(`space-fold-${w.id}`).flex_none().size(18).flex().items_center().justify_center().rounded(6).text_color(t.dim)
       .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(folded ? "Show its sessions" : "Hide its sessions")
       // On press, and kept from the row: it neither selects nor starts a drag.
       .on_mouse_down("left", (_e, cx) => {
@@ -764,13 +817,13 @@ export default class Spaces extends View {
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .px(10)
+      .pl(4).pr(6)
       .h(rowHeight({ tree }, meta))
       .flex_none()
       .justify_center()
-      .rounded(8)
-      .when(on, (el) => el.bg(t.selected))
-      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .rounded(10)
+      .when(on && !nest, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -806,31 +859,35 @@ export default class Spaces extends View {
           .gap(9)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree, el => el.child(h_flex().size(20).flex_none().rounded(6).bg(fill).items_center().justify_center().text_size(11).font_bold().text_color("#ffffff").child((shared("space.icons") ?? {})[w.id] ?? spaceAvatar(w.name))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(13.5).font_medium().text_color(t.foreground).child(w.name))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
-          .when(nest && (folded || feature("session_counts")), el => el.child(div().flex_none().min_w(18).h(18).px(5).rounded(9).flex().items_center().justify_center()
+          .when(!tree, el => el.child(h_flex().size(26).flex_none().rounded(8).bg(fill).items_center().justify_center().text_size(13).font_bold().text_color("#ffffff").child((shared("space.icons") ?? {})[w.id] ?? spaceAvatar(w.name))))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(15).font_semibold().text_color(on ? t.foreground : t.muted).child(w.name))
+          .child(g ? this.gitTail(g, tree, w.name, t, nest && !folded) : div().flex_1())
+          .when(nest && (folded || feature("session_counts")), el => el.child(div().flex_none().min_w(20).h(20).px(6).rounded(10).flex().items_center().justify_center()
             .bg(folded && top ? t[top] + "26" : t.raised).text_size(10.5).font_semibold().text_color(folded && top ? t[top] : t.muted)
             .tooltip(`${this.sessionCount([w])} session${this.sessionCount([w]) === 1 ? "" : "s"}`).child(`${this.sessionCount([w])}`)))
           .when(nest, el => el.child(chevron)),
       )
-      .when(Boolean(meta), el => el.child(meta.pl(tree ? 44 : 30)));
+      .when(Boolean(meta), el => el.child(meta.pl(tree ? 44 : 35)));
   }
 
-  compact({ w, i }, t) {
+  // The rail: each space's mark, ringed when you're in it, with a dot when something in it needs you.
+  compact({ w }, t) {
+    const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
+    const loud = w.status === "blocked" || w.status === "done" || w.status === "working";
     return railCell(h_flex()
       .id(`space-${w.id}`)
       .relative()
-      .w(RAIL_CELL)
-      .h(26)
-      .rounded(6)
+      .size(40)
+      .rounded(12)
+      .border_2().border_color(w.active ? t.accent : t.canvas)
       .justify_center()
       .items_center()
-      .when(w.active, (el) => el.bg(t.selected))
-      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
+      .cursor_pointer()
+      .tooltip(`${w.name}${w.status && WORDS[w.status] ? `: ${WORDS[w.status].toLowerCase()}` : ""}`)
       .on_click(() => run("space.select", { id: w.id }))
-      .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
-      .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
+      .on_mouse_down("right", () => this.menu(w))
+      .child(h_flex().size(30).rounded(8).bg(color.startsWith("#") ? color : (MARK[color] ?? t[color])).items_center().justify_center().text_size(14).font_bold().text_color("#ffffff").child((shared("space.icons") ?? {})[w.id] ?? spaceAvatar(w.name)))
+      .when(loud, el => el.child(div().absolute().top(-1).right(-1).size(11).rounded(6).border_2().border_color(t.canvas).bg(tone(t, w.status)))));
   }
 
   // Sessions in the header's count: running terminals (a split tab counts each), else tabs.
@@ -888,20 +945,31 @@ export default class Spaces extends View {
       this.revealedAt = this.activeAt;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
-    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
-      .child(h_flex().h(38).pl(18).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
-        .when(collapsed, el => el.pl(0).pr(0).justify_center())
-        .when(!collapsed, el => el.child(h_flex().gap(7).items_center()
-          .child(div().text_size(12).font_semibold().text_color(t.muted).child(nesting() ? "Sessions" : "Spaces"))
-          .when(feature("session_counts"), el => el.child(div().h(17).px(6).rounded(9).flex().items_center().bg(t.raised).text_size(10.5).text_color(t.dim)
-            .child(String(nesting() ? this.sessionCount(sp) : sp.length))))))
-        .child(div().id("space-new").tooltip("New space").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
-      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 10).pt(collapsed ? 0 : 2).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+    if (collapsed) return v_flex().size_full().min_h(0).items_center().gap(8)
+      .child(iconButton(t, "space-new", "mods/workspace-chrome/plus.svg", "New space", () => run("space.new")))
+      .child(v_flex().flex_1().min_h(0).w_full().gap(6).pb(12).overflow_y_scroll().track_scroll(this.scroll).children(list));
+    const waiting = agents().filter(a => a.status === "blocked").length, crew = agents().length;
+    const views = nesting() && feature("agents_tab");
+    if (!views) this.view = "sessions";
+    const shown = this.view === "agents" ? this.agentRows(t) : list;
+    const nothing = this.query && !(this.view === "agents" ? shown.length : sp.some(w => this.matches(w.name, ...(w.tabs ?? []).map(tab => sessionName(tab, leadPanes(panes()).get(tab.id))))));
+    return v_flex().size_full().min_h(0).text_size(13)
+      .child(h_flex().flex_none().h(44).pl(16).pr(10).items_center().justify_between()
+        .child(textTabs(t, "sessions-view", views
+          ? [{ id: "sessions", label: "Sessions", count: feature("session_counts") ? this.sessionCount(sp) : 0 }, { id: "agents", label: "Agents", count: waiting || (feature("session_counts") ? crew : 0), tone: waiting ? "blocked" : null }]
+          : [{ id: "sessions", label: nesting() ? "Sessions" : "Spaces", count: feature("session_counts") ? (nesting() ? this.sessionCount(sp) : sp.length) : 0 }],
+          this.view, (id) => { this.view = id; localStorage.setItem("sessions.view", id); }, 19, 16))
+        .child(iconButton(t, "space-new", "mods/workspace-chrome/plus.svg", "New space", () => run("space.new"), { size: 32 })))
+      .when(nesting(), el => el.child(div().flex_none().px(12).pt(4).pb(12)
+        .child(well(t, "sessions-find", this.filter, { focused: this.filtering, height: 38, extra: this.query
+          ? iconButton(t, "sessions-clear", "mods/workspace-chrome/x.svg", "Clear", () => { this.filter.set_value(""); this.query = ""; }, { size: 24, glyph: 13 }) : null }))))
+      .child(v_flex().id("sessions-list").flex_1().min_h(0).px(12).pb(12).when(this.view === "agents", el => el.gap(7)).overflow_y_scrollbar().track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
-        .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
+        .on_size_change((size, cx) => { setShared("sessions.room", Math.round(size.height / (settings().zoom || 1))); if (this.activeAt >= 0 && this.view === "sessions") { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.endDrag(cx); cx.notify(); })
         .on_mouse_move((e, cx) => this.dragMove(e, cx))
-        .children(list));
+        .children(shown)
+        .when(Boolean(nothing), el => el.child(div().px(6).py(10).text_size(12.5).text_color(t.muted).child(`Nothing called “${this.query}”.`)))
+        .when(!this.query && this.view === "agents" && !shown.length, el => el.child(empty(t, "mods/hub/users.svg", "No agents yet", "Start one from the sheet below. It shows up here with what it's doing."))));
   }
 }
