@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -240,6 +242,7 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
     var summary by remember { mutableStateOf<Map<String, Pair<String, Boolean>>>(emptyMap()) }
     var alerts by remember { mutableStateOf(store.alerts) }
     var forget by remember { mutableStateOf<Computer?>(null) }
+    var sounds by remember { mutableStateOf(false) }
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
@@ -280,6 +283,7 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
             item {
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column {
                         Icon(Icons.Default.Notifications, null, tint = if (alerts) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
@@ -300,6 +304,14 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
                         })
                     }
                 }
+                    if (alerts) {
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        Row(Modifier.fillMaxWidth().clickable { sounds = true }.padding(start = 54.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Alert sounds", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    }
             }
             if (computers.isEmpty()) {
                 item {
@@ -341,6 +353,8 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
     }
 
     forget?.let { c ->
+    if (sounds) SoundPicker(store) { sounds = false }
+
         AlertDialog(
             onDismissRequest = { forget = null },
             title = { Text("Forget ${c.name}?") },

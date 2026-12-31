@@ -79,8 +79,8 @@ class WatchService : Service() {
                     seen[key] = s.status
                     if (first || before == s.status) continue
                     when (s.status) {
-                        "blocked" -> alert(c, s, "${s.title} needs you", "On ${c.name}. Tap to answer.")
-                        "done" -> if (before == "working") alert(c, s, "${s.title} finished", "On ${c.name}.")
+                        "blocked" -> alert(AlertKind.Needs, c, s, "${s.title} needs you", "On ${c.name}. Tap to answer.")
+                        "done" -> if (before == "working") alert(AlertKind.Finished, c, s, "${s.title} finished", "On ${c.name}.")
                     }
                 }
             }
@@ -93,7 +93,7 @@ class WatchService : Service() {
         }
     }
 
-    private fun alert(c: Computer, s: Session, title: String, text: String) {
+    private fun alert(kind: AlertKind, c: Computer, s: Session, title: String, text: String) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -106,7 +106,7 @@ class WatchService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val id = (c.id + s.terminal).hashCode()
         val pending = PendingIntent.getActivity(this, id, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n: Notification = NotificationCompat.Builder(this, CHANNEL_ALERTS)
+        val n: Notification = NotificationCompat.Builder(this, AlertSounds.channel(kind, Store(this).sound(kind)))
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(title)
             .setContentText(text)
@@ -142,7 +142,6 @@ class WatchService : Service() {
 
     companion object {
         private const val CHANNEL_WATCH = "watch"
-        private const val CHANNEL_ALERTS = "alerts"
         private const val CHANNEL_UPDATES = "updates"
         private const val ID_WATCH = 1
         private const val ID_UPDATE = 2
@@ -151,7 +150,7 @@ class WatchService : Service() {
             if (Build.VERSION.SDK_INT < 26) return
             val nm = context.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL_WATCH, "Watching", NotificationManager.IMPORTANCE_MIN))
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERTS, "Agents that need you", NotificationManager.IMPORTANCE_HIGH))
+            AlertSounds.channels(context, Store(context))
             nm.createNotificationChannel(NotificationChannel(CHANNEL_UPDATES, "New versions", NotificationManager.IMPORTANCE_DEFAULT))
         }
 

@@ -105,6 +105,10 @@ class Store(context: Context) {
         set(v) = prefs.edit().putBoolean("wrap", v).apply()
 
     /** "system", "light" or "dark". */
+    /** The sound an alert plays (see [AlertSounds]). */
+    fun sound(kind: AlertKind): String = prefs.getString("sound-${kind.key}", null) ?: kind.usual
+    fun setSound(kind: AlertKind, sound: String) = prefs.edit().putString("sound-${kind.key}", sound).apply()
+
     var theme: String
         get() = prefs.getString("theme", null) ?: "system"
         set(v) = prefs.edit().putString("theme", v).apply()
