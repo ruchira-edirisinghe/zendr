@@ -105,7 +105,7 @@ export default class Launch extends View {
     const t = theme();
     const now = capture("");
     const tabs = now.spaces.reduce((n, s) => n + s.tabs.length, 0);
-    return v_flex().id("launch").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
+    return v_flex().id("launch").track_focus(this.handle).size_full().min_h(0).rounded(15).bg(t.popover).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props()?.overlay); cx.stop_propagation(); } })
       .child(h_flex().flex_none().pl(20).pr(12).pt(16).pb(4).items_center()
         .child(div().flex_1().child(heading(t, "Setups"))).child(iconButton(t, "launch-close", "mods/workspace-chrome/x.svg", "Close (Esc)", () => closeOverlay(props()?.overlay))))

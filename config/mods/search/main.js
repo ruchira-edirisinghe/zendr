@@ -406,7 +406,7 @@ export default class Search extends View {
       : this.code.note ? this.code.note
       : this.code.rows.length ? `${this.code.count}${this.code.more ? "+" : ""} matches in ${this.code.files} file${this.code.files === 1 ? "" : "s"}${this.code.more ? " (showing the first)" : ""}`
       : this.root ? `In ${baseName(this.root) || this.root}${this.isGit ? "" : ` · ${this.repos?.length ?? 0} repos`}${this.scope === "file" && fileName ? ` · ${fileName}` : ""}` : "Open a terminal or a file in a folder to search its code.";
-    return v_flex().id("search").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
+    return v_flex().id("search").track_focus(this.handle).size_full().min_h(0).rounded(15).bg(t.popover).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => {
         if (e.key === "escape") this.close();
         else if (e.key === "down") this.move(1, list, cx);
