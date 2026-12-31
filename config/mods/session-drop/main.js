@@ -62,23 +62,23 @@ export default class SessionDrop extends View {
   render() {
     const t = theme(), p = props() ?? {};
     const zoom = settings().zoom || 1;
-    const left = px("sidebar", 268) * zoom;
-    const top = px("tabs", 52) * zoom;
+    const left = px("sidebar", 296) * zoom;
+    const top = (px("tabs", 50) + 12) * zoom;
     const name = p.name || "this session";
     // Every box here stretches by flex alone (no percentages), so the zones fill the work area.
-    const zone = (id, label, hint, icon) => v_flex().id(`drop-${id}`).flex_1().min_w(0).min_h(0).items_center().justify_center().gap(8).rounded(12)
+    const zone = (id, label, hint, icon) => v_flex().id(`drop-${id}`).flex_1().min_w(0).min_h(0).items_center().justify_center().gap(8).rounded(14)
       .border_2().border_color(this.zone === id ? t.accent : t.accent + "55").bg(this.zone === id ? t.accent + "30" : t.background + "f0")
       .on_mouse_move((_e, cx) => { if (this.zone !== id) { this.zone = id; cx.notify(); } })
       .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); this.drop(id); })
       .child(svg(icon).size(26).text_color(this.zone === id ? t.accent : t.muted))
-      .child(div().text_size(15).font_semibold().text_color(t.foreground).child(label))
-      .child(div().text_size(12).text_color(t.dim).child(hint));
+      .child(div().text_size(18).font_bold().text_color(t.foreground).child(label))
+      .child(div().text_size(13).text_color(t.muted).child(hint));
     return div().id("session-drop").size_full().flex().flex_col()
-      .pl(left + 10).pt(top + 10).pr(10).pb(38 * zoom)
+      .pl(left + 12).pt(top).pr(12).pb(12 * zoom)
       .on_mouse_up("left", () => this.close())
       .on_mouse_move((_e, cx) => { if (this.zone !== null) { this.zone = null; cx.notify(); } })
-      .child(v_flex().flex_1().min_h(0).gap(10).p(10).rounded(14).bg(t.background + "cc")
-        .child(div().flex_none().text_size(13).font_medium().text_color(t.foreground).child(`Drop ${name} to place it. Let go anywhere else to cancel.`))
+      .child(v_flex().flex_1().min_h(0).gap(10).p(12).rounded(18).bg(t.background + "d9").enter("opacity", { duration: 140 })
+        .child(div().flex_none().px(4).py(2).text_size(14).font_semibold().text_color(t.foreground).child(`Drop ${name} to place it. Let go anywhere else to cancel.`))
         .child(div().flex().flex_row().flex_1().min_h(0).gap(10)
           .child(div().flex().flex_col().flex_1().min_w(0).gap(10)
             .child(zone("go", "Go to it", "Show it where it is", "mods/workspace-chrome/terminal.svg"))

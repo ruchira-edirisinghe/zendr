@@ -12,7 +12,7 @@ function sessionColor(a) {
   const c = (shared("agent.colors") ?? {})[a.address] ?? (shared("space.colors") ?? {})[a.space];
   return c ? SESSION_HEX[c] ?? (c.startsWith("#") ? c : null) : null;
 }
-const pickColor = (a, name) => openOverlay({ mod: "session-color", kind: "popup", width: 268, props: { kind: "agent", id: a.address, name } });
+const pickColor = (a, name) => openOverlay({ mod: "session-color", kind: "popup", width: 280, props: { kind: "agent", id: a.address, name } });
 
 // Like cmux, each agent's row also says what it is doing (its title: Claude Code and
 // others put their current task in the terminal title) and a one-line summary of where
@@ -519,9 +519,6 @@ export default class Agents extends View {
     return v_flex()
       .size_full()
       .min_h(0)
-      .bg(t.chrome)
-      .border_t(1)
-      .border_color(t.border)
       .text_size(13)
       .when(!collapsed, (el) =>
         el.child(
@@ -533,7 +530,7 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
+            .child(div().text_size(17).font_bold().text_color(t.foreground).child("Agents"))
             .child(
               div()
                 .id("ag-sort")
@@ -547,7 +544,7 @@ export default class Agents extends View {
         ),
       )
       .when(list.length === 0 && !collapsed, (el) =>
-        el.child(div().px(12).text_size(12).text_color(t.dim).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
+        el.child(div().px(16).text_size(12.5).text_color(t.dim).child("Agents show up here when they report what they're doing. Older versions, and agents inside tmux, may not.")),
       )
       .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
       .when(collapsed, (el) =>
