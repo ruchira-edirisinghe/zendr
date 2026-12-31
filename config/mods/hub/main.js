@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { agents, terminals, spaces, focused, run, home, sessionBridgeDir, exec, readTextFile, writeTextFile, theme, shared, window, openOverlay, hc } from "herdr";
-import { hue, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive } from "./ui.js";
+import { hue, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive, replyChips } from "./ui.js";
 
 // Who the hub sends as: the person at the keyboard.
 const ME = { id: "hub", name: "ruchira", role: "human" };
@@ -185,7 +185,7 @@ export default class Hub extends View {
           .child(div().truncate().text_size(12).text_color(t.muted)
             .child([title ? r.name : null, r.space !== r.name ? r.space : null, r.role && r.role !== "general" && r.role !== COORDINATOR ? r.role : null, r.peer ? null : "not on the bridge"].filter(Boolean).join(" · ") || r.app || "Agent"))))
       .when(Boolean(r.summary), el => el.child(div().truncate().text_size(12.5).text_color(r.status === "blocked" ? t.blocked : t.muted).child(r.summary)))
-      .when(replies.length > 0, el => el.child(chips(t, `hub-answer-${r.key}`, replies.map(o => ({ id: o.id, label: o.label, tip: o.text })), null, (id) => { hc(["keys", r.address, id]).catch(() => {}); })))
+      .when(replies.length > 0, el => el.child(replyChips(t, `hub-answer-${r.key}`, replies, (id) => { hc(["keys", r.address, id]).catch(() => {}); })))
       .when(Boolean(r.peer), el => el.child(h_flex()
         .child(outline(t, `hub-msg-${r.key}`, selected ? "Writing to it below" : "Message", () => this.target(r.peer.name), { height: 30, icon: "mods/hub/send.svg", tip: `Write to ${r.peer.name}` })))), i);
   }

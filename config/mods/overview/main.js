@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, closeOverlay, openOverlay, run, theme, spaces, panes, agents, shared, setShared, settings, hc, exec, appHome, readTextFile, home } from "herdr";
-import { CARD, CONTROL, card, row, tile, pic, chips, fact, state, since, textTabs, well, primary, iconButton, heading, sheet, grip, empty, boneRows, hue, arrive, feature } from "./ui.js";
+import { CARD, CONTROL, card, row, tile, pic, fact, state, since, textTabs, well, primary, iconButton, heading, sheet, grip, empty, boneRows, hue, arrive, feature, replyChips } from "./ui.js";
 
 const PANEL = 430, MIN_CARD = 218, GAP = 16, CARD_H = 136;
 const FILTERS = [["all", "Everything"], ["blocked", "Needs you"], ["working", "Working"], ["done", "Done"], ["idle", "Idle"], ["shell", "Terminals"]];
@@ -210,7 +210,7 @@ export default class Overview extends View {
         .child(fact(t, "Folder", x.folder || "—"))
         .when(Boolean(g?.branch), (e) => e.child(fact(t, "Branch", g.branch)))
         .when(Boolean(g?.files), (e) => e.child(fact(t, "Changes", h_flex().gap(7).child(div().text_color(t.done).child(`+${g.add}`)).child(div().text_color(t.blocked).child(`−${g.del}`)).child(div().text_color(t.foreground).child(`${g.files} file${g.files === 1 ? "" : "s"}`)))))))
-      .when(replies.length > 0, (el) => el.child(chips(t, `ov-a-${x.id}`, replies.map((o) => ({ id: o.id, label: o.label, tip: o.text })), null, (id) => { hc(["keys", x.id, id]).catch(() => {}); }, 38)));
+      .when(replies.length > 0, (el) => el.child(replyChips(t, `ov-a-${x.id}`, replies, (id) => { hc(["keys", x.id, id]).catch(() => {}); }, 38)));
   }
 
   panel(t) {

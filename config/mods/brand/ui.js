@@ -87,18 +87,32 @@ export const pic = (t, program, size = 18) => program?.icon
   ? (program.tint ? svg(program.icon).size(size).flex_none().text_color(t.foreground) : image(program.icon).w(size).h(size).flex_none())
   : svg("mods/workspace-chrome/terminal.svg").size(size - 1).flex_none().text_color(t.muted);
 
-// Small choices in a line; the picked one is white. items: [{ id, label, icon?, tip? }]
+// Small choices in a line; the picked one is white. items: [{ id, label, icon?, tip?, tone? }]
+// tone: a hex the choice is tinted with, quietly.
 export const chips = (t, id, items, on, pick, height = 34) => h_flex().gap(6).w_full().min_w(0).children(items.map((it) => {
   const picked = it.id === on;
   return h_flex().id(`${id}-${it.id}`).flex_1().min_w(0).h(height).px(8).gap(6).items_center().justify_center().rounded(CONTROL).border_1().cursor_pointer()
-    .text_size(12.5).font_semibold().bg(picked ? t.solid : "#00000000").border_color(picked ? t.solid : t.input).text_color(picked ? t.solid_foreground : t.foreground)
-    .when(!picked, (el) => el.hover((s) => s.bg(t.hover)))
+    .text_size(12.5).font_semibold().bg(picked ? t.solid : it.tone ? it.tone + "24" : "#00000000").border_color(picked ? t.solid : it.tone ? it.tone + "5c" : t.input).text_color(picked ? t.solid_foreground : it.tone ?? t.foreground)
+    .when(!picked, (el) => el.hover((s) => s.bg(it.tone ? it.tone + "40" : t.hover)))
     .when(Boolean(it.tip), (el) => el.tooltip(it.tip))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); pick(it.id, cx); cx.notify(); })
     .when(Boolean(it.icon), (el) => el.child(svg(it.icon).size(14).flex_none()))
     .child(div().min_w(0).truncate().child(it.label));
 }));
+
+// The answers an agent waits for, each tinted by what it means: green goes ahead, blue goes
+// ahead from now on, red doesn't. Others (a choice between options) take a hue each.
+const REPLY_HUES = ["ansi5", "ansi6", "ansi3", "ansi4"];
+export function replyTone(t, text, i = 0) {
+  const s = String(text ?? "").toLowerCase();
+  if (/^(no|deny|reject|cancel|stop|decline|abort)\b/.test(s)) return t.ansi1;
+  if (/always|don.?t ask|do not ask|allow all|this session|auto-accept|\btrust\b/.test(s)) return t.ansi4;
+  if (/^(yes|allow|approve|accept|proceed|continue|ok|run)\b/.test(s)) return t.ansi2;
+  return t[REPLY_HUES[i % REPLY_HUES.length]];
+}
+export const replyChips = (t, id, options, pick, height = 34) => chips(t, id,
+  options.map((o, i) => ({ id: o.id, label: o.label, tip: `${o.text} (presses ${o.id} in the terminal)`, tone: replyTone(t, o.text, i) })), null, pick, height);
 
 // The one main button of a place: white, the full width unless told otherwise.
 export const primary = (t, id, label, fn, { height = 42, off = false, icon = null, busy = false } = {}) => h_flex().id(id).role("button").h(height).px(18).gap(8).items_center().justify_center().rounded(CONTROL)

@@ -12,7 +12,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState } from "gpui-base";
 import { spaces, machines, panes, terminals, agents, run, openOverlay, closeOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
-import { CARD, HUES, find, row, tile, pic, chips, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS } from "./ui.js";
+import { CARD, HUES, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips } from "./ui.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -332,8 +332,7 @@ export default class Spaces extends View {
           .when(!dense, el => el.child(div().truncate().text_size(12).text_color(status === "blocked" ? t.blocked : t.muted)
             .child([away, said || WORDS[status] || "Terminal"].filter(Boolean).join(" · "))))))
       .when(facts.length > 0, el => el.child(v_flex().gap(7).pt(1).children(facts)))
-      .when(replies.length > 0, el => el.child(chips(t, `answer-${address}`, replies.map(o => ({ id: o.id, label: o.label, tip: `${o.text} (presses ${o.id} in the terminal)` })), null,
-        (id) => { hc(["keys", address, id]).catch(() => {}); })));
+      .when(replies.length > 0, el => el.child(replyChips(t, `answer-${address}`, replies, (id) => { hc(["keys", address, id]).catch(() => {}); })));
   }
 
   matches(...texts) { return !this.query || texts.some(x => (x ?? "").toLowerCase().includes(this.query)); }
