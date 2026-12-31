@@ -24,7 +24,7 @@ Terminals that keep running when the window closes.</p>
 
 ---
 
-<p align="center"><img src="docs/screens/overview.png" alt="Zendr: the Sessions list, the toolbar, a terminal and the notifications drawer" width="100%"></p>
+<p align="center"><img src="docs/screens/overview.webp" alt="Zendr: the Sessions list, the toolbar, a terminal and the notifications drawer" width="100%"></p>
 
 You start three Claude Code sessions, a Codex run and a dev server. An hour later one agent is waiting on a yes/no question in a tab you forgot about, one has finished, and the server is still on port 5173. **Zendr shows you all of it at a glance.** The sidebar lists every session and says what each one is doing. The toolbar tells you how many need you. One click takes you there.
 
@@ -141,7 +141,7 @@ Install `Zendr-<version>-android.apk` from the [latest release](https://github.c
 
 ### The Sessions list: everything that's running, in one place
 
-<img src="docs/screens/sessions.png" alt="The Sessions list" width="300" align="right">
+<img src="docs/screens/sessions.webp" alt="The Sessions list" width="300" align="right">
 
 The left sidebar lists your **spaces** (one per project, with an avatar colour). Under each space are its **sessions**: each agent and each shell. A tab split into several terminals lists each of them as its own session; the tabs along the top stay as they are.
 
@@ -168,7 +168,7 @@ Beside **+** are **new terminal to the right**, **new terminal below** and **Arr
 
 ### The notifications drawer: what needs you comes first
 
-<img src="docs/screens/notifications.png" alt="The notifications drawer" width="340" align="right">
+<img src="docs/screens/notifications.webp" alt="The notifications drawer" width="340" align="right">
 
 Zendr notices when an agent **stops to ask you something**, when it **finishes**, and when sessions **message each other**.
 
@@ -184,7 +184,7 @@ A pane whose agent needs you also gets an **attention ring**: a tinted header wi
 
 ### The hub: a coordinator for your agents
 
-<img src="docs/screens/hub.png" alt="The hub" width="340" align="right">
+<img src="docs/screens/hub.webp" alt="The hub" width="340" align="right">
 
 Running several agents on one job? The **Hub** drawer shows them together, with the **coordinator** apart at the top.
 
@@ -207,7 +207,7 @@ flowchart LR
 
 ### A code editor beside your agent
 
-<p align="center"><img src="docs/screens/code.png" alt="The explorer, the code editor and the terminal side by side" width="100%"></p>
+<p align="center"><img src="docs/screens/code.webp" alt="The explorer, the code editor and the terminal side by side" width="100%"></p>
 
 Click **Explorer** and **Code** in the toolbar, and the space becomes a small IDE built for working alongside an agent:
 
@@ -242,16 +242,16 @@ Click **Graph** in the toolbar for the repo's history in the right drawer: each 
 
 ### VS Code extensions
 
-Already set up VS Code just the way you like it? Open **VS Code extensions** from the command palette (or the puzzle button in the code view's tabs). Zendr reads the extensions you have installed, built-in ones included, and lets you use:
+**Settings → Add-ons → VS Code** looks after extensions without opening VS Code: search the [Open VSX](https://open-vsx.org) registry, see what each one looks like, then add, update or remove it. Extensions VS Code itself has are listed too. From any of them Zendr uses:
 
-- their **colour themes**, for the whole app (light or dark), with the theme's own **code colours** in the editor
+- their **colour themes**, for the whole app (light or dark), with the theme's own **code colours** in the editor, and their **file icons**
 - their **languages**, so files they know get detected and named in Zendr too
 
 Zendr runs no extension code. It only reads the themes and language lists the extensions describe.
 
 ### Arrange the blocks
 
-Want the drawer below the terminals instead of beside them? Click **Arrange blocks** in the toolbar (or run it from the command palette). Every block in the work area turns into a card:
+Want the drawer below the terminals instead of beside them? Pick **Arrange blocks** in the toolbar's ⋯ menu (or run it from the command palette). Every block in the work area turns into a card:
 
 - drag a card onto **another block's edge** to put it on that side: drop it on the bottom edge and it sits **below**
 - drop it in the **middle** of a block to **swap** the two
@@ -270,7 +270,7 @@ Right-click a space for **New tab**, **New terminal**, **Rename**, **Change icon
 
 ### Colours, so you can tell sessions apart
 
-<img src="docs/screens/colours.png" alt="The session colour picker" width="280" align="right">
+<img src="docs/screens/colours.webp" alt="The session colour picker" width="280" align="right">
 
 Give any session one of **twelve named colours**, or let it use its space's colour. The colour tints its whole row in Sessions, its tab and its hub card. The one you're in is brighter and outlined.
 
@@ -290,7 +290,7 @@ Closing the window asks whether to **keep Zendr by the clock** or **close it com
 
 ### Warp-style power tools
 
-<p align="center"><img src="docs/screens/commands.png" alt="Command search, open on Ask AI" width="640"></p>
+<p align="center"><img src="docs/screens/commands.webp" alt="Command search, open on Ask AI" width="640"></p>
 
 | | |
 | --- | --- |
@@ -303,7 +303,7 @@ Closing the window asks whether to **keep Zendr by the clock** or **close it com
 
 ### Make it yours, or keep it simple
 
-<p align="center"><img src="docs/screens/features.png" alt="Settings: Features" width="80%"></p>
+<p align="center"><img src="docs/screens/features.webp" alt="Settings: Features" width="80%"></p>
 
 **Settings → Features** has a switch for every extra, so Zendr can be as busy or as quiet as you like:
 
@@ -321,6 +321,8 @@ Closing the window asks whether to **keep Zendr by the clock** or **close it com
 **Settings → Notifications** sets, for each kind of notification, whether it pops up, plays a sound (and which) and goes to the drawer. Alerts can also be your system's own notifications, and go to your Telegram Saved Messages. It also covers do not disturb, how long pop-ups stay, the badge (number, dot or nothing), how many notifications to keep, and whether rings and sidebar lines show.
 
 ### Zendr on your phone
+
+<p align="center"><img src="docs/screens/phone.webp" alt="Zendr for Android: sessions, a terminal, the hub and alerts" width="100%"></p>
 
 The **Zendr app for Android** is your computer's Zendr in your pocket: the same sessions, spaces, colours, questions, queue and inbox. It follows the computer as things change, and what you do on one shows on the other.
 
@@ -354,6 +356,10 @@ The phone connection is off until you turn it on. A new code unpairs every devic
 ### Community add-ons, off until you want them
 
 **Settings → Claude tools** and **Settings → Add-ons** offer 47 mods from the [Herdr gallery](https://herdr.dev/gallery/), made by people in the Herdr community. None is on when you install Zendr. Each card shows a picture, what it does, where it appears, what it needs (Node.js, Python 3, the GitHub CLI) and who made it. Search them, filter by on or off, topic and where they show, and flip a switch: the add-on appears at once, with no restart. Turning it off takes it out of the layout and deletes the copy; nothing else of yours is touched.
+
+**Settings → Add-ons → Gallery** has the rest: every mod people publish on Herdr's gallery (over 1,800), with its picture. **Get** downloads one and reads its code first, then tells you what it will be able to do before you add it. Zendr doesn't check these; **Read its code** opens the source.
+
+<p align="center"><img src="docs/screens/gallery.webp" alt="Settings: the add-ons gallery" width="80%"></p>
 
 **An add-on can do only what its card says.** Each card lists what the add-on may do: run programs, use the network, read your files, write files, or read and type into your terminals. Turning it on is your yes to that list, and Zendr refuses anything else: an add-on that doesn't list *read your files* can read only its own folder. Four add-ons ask for nothing. If an update asks for more, the card says what and waits for you to press **Allow**. `py scripts/addon_permissions.py --check` confirms each add-on's list covers what its code uses.
 
