@@ -8,22 +8,13 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +28,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.size
 
 /** What an alert is about. Each has its own sound. */
 enum class AlertKind(val key: String, val channel: String, val title: String, val usual: String) {
@@ -58,7 +53,7 @@ object AlertSounds {
         // Zendr's own, one for each kind.
         "request" to R.raw.sound_request, "done" to R.raw.sound_done,
     )
-    private val PLAIN = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+    private val PLAIN by lazy { AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build() }
     private var player: MediaPlayer? = null
 
     fun label(sound: String) = when (sound) {
@@ -73,6 +68,12 @@ object AlertSounds {
 
     fun channel(kind: AlertKind, sound: String) = "alerts-${kind.key}-$sound"
 
+    /** Where alerts go in the quiet hours: seen, not heard. */
+    const val QUIET = "quiet"
+
+    /** True when [now] (minutes of the day) is between the two, over midnight too. */
+    fun quiet(now: Int, from: Int, to: Int): Boolean = if (from <= to) now in from until to else now >= from || now < to
+
     private fun uri(context: Context, sound: String): Uri? = when (sound) {
         PHONE -> Settings.System.DEFAULT_NOTIFICATION_URI
         else -> ALL.firstOrNull { it.first == sound }?.let { Uri.parse("android.resource://${context.packageName}/${it.second}") }
@@ -83,6 +84,7 @@ object AlertSounds {
         val nm = context.getSystemService(NotificationManager::class.java)
         val wanted = AlertKind.entries.associateBy { channel(it, store.sound(it)) }
         for (c in nm.notificationChannels) if ((c.id == "alerts" || c.id.startsWith("alerts-")) && c.id !in wanted) nm.deleteNotificationChannel(c.id)
+        nm.createNotificationChannel(NotificationChannel(QUIET, "In quiet hours", NotificationManager.IMPORTANCE_LOW))
         for ((id, kind) in wanted) {
             nm.createNotificationChannel(NotificationChannel(id, kind.channel, NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(uri(context, store.sound(kind)), PLAIN)
@@ -118,49 +120,30 @@ object AlertSounds {
     }
 }
 
-/** Picks the sound for each kind of alert; tapping one plays it. */
+/** Picks the sound for one kind of alert; tapping one plays it. */
 @Composable
-fun SoundPicker(store: Store, onClose: () -> Unit) {
+fun SoundPicker(store: Store, kind: AlertKind, onClose: () -> Unit) {
     val context = LocalContext.current
-    var kind by remember { mutableStateOf<AlertKind?>(null) }
-    var picked by remember { mutableStateOf(AlertKind.entries.associateWith { store.sound(it) }) }
+    val t = tones
+    var picked by remember { mutableStateOf(store.sound(kind)) }
     DisposableEffect(Unit) { onDispose { AlertSounds.stop() } }
-    val now = kind
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(now?.title ?: "Alert sounds") },
-        text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                if (now == null) {
-                    for (k in AlertKind.entries) Column(Modifier.fillMaxWidth().clickable { kind = k }.padding(vertical = 12.dp)) {
-                        Text(k.title, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        Text(AlertSounds.label(picked.getValue(k)), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Text(
-                        "Volume and vibration are in the phone's settings.", fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
-                    )
-                } else {
-                    for (sound in AlertSounds.choices(now)) {
-                        val on = picked.getValue(now) == sound
-                        Row(
-                            Modifier.fillMaxWidth().selectable(on, role = Role.RadioButton) {
-                                picked = picked + (now to sound)
-                                store.setSound(now, sound)
-                                AlertSounds.channels(context, store)
-                                AlertSounds.play(context, sound)
-                            }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = on, onClick = null)
-                            Spacer(Modifier.width(12.dp))
-                            Text(AlertSounds.label(sound), fontSize = 15.sp)
-                        }
-                    }
-                }
+    Dialog(if (kind == AlertKind.Needs) "When an agent needs you" else "When an agent finishes", onClose, close = "Done") {
+        for (sound in AlertSounds.choices(kind)) {
+            val on = picked == sound
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CONTROL).background(if (on) t.fill.copy(alpha = 0.2f) else t.card).selectable(on, role = Role.RadioButton) {
+                    picked = sound
+                    store.setSound(kind, sound)
+                    AlertSounds.channels(context, store)
+                    AlertSounds.play(context, sound)
+                }.padding(horizontal = 13.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(if (sound == AlertSounds.NONE) Glyphs.Cross else Glyphs.Wave, null, tint = if (on) t.accent else t.dim, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(AlertSounds.label(sound), fontSize = 15.5.sp, color = if (on) t.accent else t.text, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, modifier = Modifier.weight(1f))
+                if (on) Icon(Glyphs.Tick, null, tint = t.accent, modifier = Modifier.size(18.dp))
             }
-        },
-        confirmButton = { TextButton(onClick = { if (now == null) onClose() else kind = null }) { Text(if (now == null) "Done" else "Back") } },
-        dismissButton = { if (now == null) TextButton(onClick = { AlertSounds.openSettings(context) }) { Text("Phone settings") } },
-    )
+        }
+    }
 }

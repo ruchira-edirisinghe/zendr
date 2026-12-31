@@ -119,10 +119,60 @@ class Store(context: Context) {
         get() = prefs.getBoolean("wrap", false)
         set(v) = prefs.edit().putBoolean("wrap", v).apply()
 
-    /** "system", "light" or "dark". */
+    /** "system", "light", "dark" or "computer" (see [Appearance]). */
     var theme: String
         get() = prefs.getString("theme", null) ?: "system"
         set(v) = prefs.edit().putString("theme", v).apply()
+
+    /** The computer's theme as it last was (JSON), for "Computer" above. */
+    var computerTheme: String
+        get() = prefs.getString("computerTheme", null) ?: "{}"
+        set(v) = prefs.edit().putString("computerTheme", v).apply()
+
+    /** The computer you were last on. */
+    var current: String?
+        get() = prefs.getString("current", null)
+        set(v) = prefs.edit().putString("current", v).apply()
+
+    /** Spaces folded on the phone ("computer/space"). */
+    var folded: Set<String>
+        get() = prefs.getStringSet("folded", null).orEmpty()
+        set(v) = prefs.edit().putStringSet("folded", v).apply()
+
+    /** The screen stays on while a terminal is open. */
+    var awake: Boolean
+        get() = prefs.getBoolean("awake", true)
+        set(v) = prefs.edit().putBoolean("awake", v).apply()
+
+    /** A light tap under your finger for keys and answers. */
+    var haptics: Boolean
+        get() = prefs.getBoolean("haptics", true)
+        set(v) = prefs.edit().putBoolean("haptics", v).apply()
+
+    /** Asks for the phone's own lock (fingerprint, face or PIN) before it opens. */
+    var lock: Boolean
+        get() = prefs.getBoolean("lock", false)
+        set(v) = prefs.edit().putBoolean("lock", v).apply()
+
+    /** Which alerts come at all. */
+    fun wants(kind: AlertKind): Boolean = prefs.getBoolean("want-${kind.key}", true)
+    fun setWants(kind: AlertKind, on: Boolean) = prefs.edit().putBoolean("want-${kind.key}", on).apply()
+
+    /** Between these two, alerts come without a sound (minutes of the day). */
+    var quiet: Boolean
+        get() = prefs.getBoolean("quiet", false)
+        set(v) = prefs.edit().putBoolean("quiet", v).apply()
+    var quietFrom: Int
+        get() = prefs.getInt("quietFrom", 22 * 60)
+        set(v) = prefs.edit().putInt("quietFrom", v).apply()
+    var quietTo: Int
+        get() = prefs.getInt("quietTo", 7 * 60)
+        set(v) = prefs.edit().putInt("quietTo", v).apply()
+
+    /** Entries of a computer's inbox you removed here. */
+    var dismissed: List<String>
+        get() = prefs.getString("dismissed", null)?.split('\n').orEmpty()
+        set(v) = prefs.edit().putString("dismissed", v.takeLast(300).joinToString("\n")).apply()
 
     /** When the app last asked GitHub for a new version (ms). */
     var updateCheckedAt: Long
@@ -171,6 +221,7 @@ fun Throwable.problem(): Problem = (this as? ApiError)?.kind ?: Problem.Offline
 object Api {
     /** Stands for the computer's key among its addresses ([Computer.lastHost]). */
     const val BY_KEY = "key"
+    private const val PATIENCE = 20_000L
 
     /** The ways to reach it: the one that worked last, its key, then each address. */
     fun ways(c: Computer): List<String> =
@@ -188,14 +239,16 @@ object Api {
         method: String,
         path: String,
         body: JSONObject? = null,
+        /** How long its answer may take (ms). */
+        patience: Long = PATIENCE,
     ): JSONObject = withContext(Dispatchers.IO) {
         var refused: String? = null
         for (host in ways(c)) {
             try {
                 val r = if (host == BY_KEY) {
-                    Http.answer(Anywhere.request(c.node!!, Http.request(method, path, c.token, body?.toString()))).let { check(it.code, it.body) }
+                    Http.answer(Anywhere.request(c.node!!, Http.request(method, path, c.token, body?.toString()), patience)).let { check(it.code, it.body) }
                 } else {
-                    request(host, c.port, c.token, method, path, body)
+                    request(host, c.port, c.token, method, path, body, patience)
                 }
                 if (host != c.lastHost) store?.remember(c.id, host)
                 return@withContext r
@@ -216,12 +269,12 @@ object Api {
     /** The request went out, and no answer came. */
     class Unsure(cause: Throwable) : IOException("no answer", cause)
 
-    private fun request(host: String, port: Int, token: String, method: String, path: String, body: JSONObject?): JSONObject {
+    private fun request(host: String, port: Int, token: String, method: String, path: String, body: JSONObject?, patience: Long): JSONObject {
         val h = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
         val conn = URL("http://$h:$port$path").openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 3500
-            conn.readTimeout = 20000
+            conn.readTimeout = patience.toInt()
             conn.requestMethod = method
             conn.setRequestProperty("Authorization", "Bearer $token")
             conn.setRequestProperty("Accept", "application/json")
@@ -266,6 +319,47 @@ object Api {
 
     suspend fun hello(store: Store?, c: Computer) = call(store, c, "GET", "/api/hello")
     suspend fun state(store: Store?, c: Computer) = parseState(call(store, c, "GET", "/api/state"))
+
+    /**
+     * The computer's desk, as soon as it isn't [since] any more; null when nothing changed for
+     * [wait] seconds. An older Zendr has no desk: its sessions, at once.
+     */
+    suspend fun desk(store: Store?, c: Computer, since: String?, wait: Int): Desk? {
+        val query = if (since == null) "" else "?since=${URLEncoder.encode(since, "UTF-8")}&wait=$wait"
+        val j = try {
+            call(store, c, "GET", "/api/desk$query", patience = wait * 1000L + 10_000L)
+        } catch (e: ApiError) {
+            if (e.kind != Problem.Outdated) throw e
+            return Desk(rev = null, spaces = state(store, c))
+        }
+        return if (j.optBoolean("same")) null else Desk.parse(j)
+    }
+
+    /** Starts a session: [agent] by its key, or a shell. Its terminal's address, once it's there. */
+    suspend fun start(store: Store?, c: Computer, space: String?, agent: String?, team: Boolean, skip: Boolean): String? {
+        val body = JSONObject().put("space", space).put("agent", agent)
+        if (agent == "claude") body.put("team", team).put("skip", skip)
+        return call(store, c, "POST", "/api/start", body).optString("terminal").takeIf { it.isNotEmpty() && it != "null" }
+    }
+
+    /** Keeps [text] for an agent until it's free ([at]: and not before then). */
+    suspend fun queue(store: Store?, c: Computer, s: Session, text: String, at: Long? = null) =
+        call(store, c, "POST", "/api/queue", JSONObject().put("terminal", s.terminal).put("name", s.title).put("text", text).put("at", at))
+
+    suspend fun unqueue(store: Store?, c: Computer, terminal: String, id: String) =
+        call(store, c, "POST", "/api/queue", JSONObject().put("terminal", terminal).put("remove", id))
+
+    /** Marks these read in the computer's inbox too, or all of it. */
+    suspend fun seen(store: Store?, c: Computer, ids: List<String>?) =
+        call(store, c, "POST", "/api/inbox", JSONObject().put("ids", ids?.let { JSONArray(it) }))
+
+    /** How Claude Code starts, on the computer and here. */
+    suspend fun launch(store: Store?, c: Computer, team: Boolean, skip: Boolean) =
+        call(store, c, "POST", "/api/launch", JSONObject().put("team", team).put("skip", skip))
+
+    /** Starts the coordinator when it isn't running. */
+    suspend fun coordinator(store: Store?, c: Computer) = call(store, c, "POST", "/api/coordinator", JSONObject())
+
     suspend fun read(store: Store?, c: Computer, terminal: String, lines: Int = 120): String =
         call(store, c, "GET", "/api/read?terminal=${URLEncoder.encode(terminal, "UTF-8")}&lines=$lines").optString("text")
 
@@ -311,9 +405,11 @@ data class Session(
     val app: String?,
     val status: String?,
     val tab: String,
+    /** What its window title says it's on, when it says anything. */
+    val doing: String? = null,
 )
 
-data class Space(val id: String, val name: String, val sessions: List<Session>)
+data class Space(val id: String, val name: String, val sessions: List<Session>, val folder: String? = null, val machine: String? = null, val active: Boolean = false)
 
 /** What `/api/read` sent: the text (with colour escapes when [styled]), how wide the terminal is. */
 data class ScreenText(val text: String, val styled: Boolean, val cols: Int, val palette: Palette?)
@@ -322,6 +418,9 @@ private val APP_NAMES = mapOf(
     "claude-code" to "Claude Code", "codex" to "Codex", "gemini" to "Gemini", "opencode" to "opencode",
     "amp" to "Amp", "pi" to "Pi", "cursor-agent" to "Cursor",
 )
+
+/** What an agent's program is called. */
+fun appName(app: String?): String? = app?.let { APP_NAMES[it] ?: it.replaceFirstChar(Char::uppercase) }
 
 fun parseState(j: JSONObject): List<Space> {
     val spaces = j.optJSONArray("spaces") ?: return emptyList()
@@ -344,10 +443,12 @@ fun parseState(j: JSONObject): List<Space> {
                     app = app,
                     status = t.optString("status").takeIf { it.isNotEmpty() && it != "null" },
                     tab = tabName,
+                    doing = t.optString("title").takeIf { it.isNotBlank() && it != "null" && !it.equals(title, ignoreCase = true) },
                 )
             }
         }
-        Space(s.optString("id"), s.optString("name", "Space"), sessions)
+        fun text(k: String) = s.optString(k).takeIf { it.isNotEmpty() && it != "null" }
+        Space(s.optString("id"), s.optString("name", "Space"), sessions, text("folder"), text("machine"), s.optBoolean("active"))
     }
 }
 

@@ -8,15 +8,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -151,37 +148,18 @@ object Updates {
 @Composable
 fun UpdateDialog(release: Release, installed: String, onSkip: () -> Unit, onClose: () -> Unit) {
     val uri = LocalUriHandler.current
-    AlertDialog(
-        onDismissRequest = onClose,
-        icon = { ZendrLogo(56.dp) },
-        title = { Text("Zendr ${release.version} is here", textAlign = TextAlign.Center) },
-        text = {
-            Column {
-                Text("You have $installed. The update keeps your computers and settings.", fontSize = 14.sp)
-                val notes = Updates.summary(release.notes)
-                if (notes.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text("What's new", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Spacer(Modifier.height(4.dp))
-                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
-                        Text(notes, fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Download opens the APK in your browser. Open it when it's done to install.",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = { runCatching { uri.openUri(release.apk ?: release.page) }; onClose() }) { Text("Download") }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onSkip) { Text("Skip") }
-                TextButton(onClick = onClose) { Text("Later") }
-            }
-        },
-    )
+    val t = tones
+    Dialog(
+        "Zendr ${release.version} is here", onClose, sure = "Download", close = "Later", art = { ZendrLogo(68.dp) },
+        onSure = { runCatching { uri.openUri(release.apk ?: release.page) }; onClose() }, more = { QuietButton("Skip this version", Modifier.fillMaxWidth(), color = t.muted, onClick = onSkip) },
+    ) {
+        Text("You have $installed. The update keeps your computers and settings.", fontSize = 14.5.sp, lineHeight = 20.sp, color = t.muted)
+        val notes = Updates.summary(release.notes)
+        if (notes.isNotEmpty()) {
+            Title("What's new")
+            Text(notes, fontSize = 14.sp, lineHeight = 20.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Download opens the APK in your browser. Open it when it's done to install.", fontSize = 13.sp, lineHeight = 18.sp, color = t.dim)
+    }
 }

@@ -22,10 +22,12 @@ data class Note(
     /** The session's own name, for opening it. */
     val session: String? = null,
     val read: Boolean = false,
+    /** Its id in the computer's own inbox, when it's from there: read on one is read on both. */
+    val entry: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("at", at).put("kind", kind).put("title", title).put("text", text)
-        .put("computer", computer).put("terminal", terminal).put("app", app).put("session", session).put("read", read)
+        .put("computer", computer).put("terminal", terminal).put("app", app).put("session", session).put("read", read).put("entry", entry)
 
     companion object {
         fun fromJson(j: JSONObject) = Note(
@@ -39,6 +41,7 @@ data class Note(
             app = j.optString("app").takeIf { it.isNotEmpty() && it != "null" },
             session = j.optString("session").takeIf { it.isNotEmpty() && it != "null" },
             read = j.optBoolean("read"),
+            entry = j.optString("entry").takeIf { it.isNotEmpty() && it != "null" },
         )
     }
 }
@@ -86,6 +89,35 @@ object Feed {
         if (fresh.isNotEmpty()) save(store, fresh + list(store))
     }
 
+    /** The computer's own inbox takes the place of what the phone noted of it. */
+    @Synchronized
+    fun sync(store: Store, c: Computer, desk: Desk) {
+        // Should it answer as an older one later, nothing in between is news.
+        known.remove(c.id)
+        val now = merge(list(store), c, desk.inbox, store.dismissed.toSet())
+        if (now != list(store)) save(store, now)
+    }
+
+    /** [notes] with [c]'s own replaced by its [inbox], less what was [dismissed] here. */
+    fun merge(notes: List<Note>, c: Computer, inbox: List<Entry>, dismissed: Set<String>): List<Note> {
+        val read = notes.filter { it.read && it.entry != null && it.computer == c.id }.map { it.entry }.toSet()
+        val theirs = inbox.filterNot { it.id in dismissed }.map { e ->
+            val name = appName(e.app) ?: "An agent"
+            val done = e.status == "done"
+            Note(
+                id = e.id.hashCode().toLong() and 0xffffffffL, at = e.at, kind = if (done) "done" else "blocked",
+                title = if (done) "$name finished" else "$name needs you",
+                text = listOfNotNull(e.body, e.space).joinToString("\n").ifEmpty { "On ${c.name}" },
+                computer = c.id, terminal = e.terminal, app = e.app, session = name, read = e.read || e.id in read, entry = e.id,
+            )
+        }
+        return (theirs + notes.filter { it.computer != c.id }).sortedByDescending { it.at }.take(MOST)
+    }
+
+    /** Which of the computers' inbox entries are among [notes], by computer. */
+    fun entries(notes: List<Note>): Map<String, List<String>> =
+        notes.filter { it.entry != null && it.computer != null }.groupBy({ it.computer!! }, { it.entry!! })
+
     /** A new version, noted once. */
     @Synchronized
     fun noteUpdate(store: Store, r: Release) {
@@ -105,10 +137,20 @@ object Feed {
         save(store, list(store).map { if (id == null || it.id == id) it.copy(read = true) else it })
 
     @Synchronized
-    fun remove(store: Store, id: Long) = save(store, list(store).filterNot { it.id == id })
+    fun remove(store: Store, id: Long) {
+        list(store).firstOrNull { it.id == id }?.entry?.let { store.dismissed += it }
+        save(store, list(store).filterNot { it.id == id })
+    }
 
     @Synchronized
-    fun clear(store: Store) = save(store, emptyList())
+    fun clear(store: Store) {
+        store.dismissed += list(store).mapNotNull { it.entry }
+        save(store, emptyList())
+    }
+
+    /** A computer you removed takes its lines with it. */
+    @Synchronized
+    fun forget(store: Store, computer: String) = save(store, list(store).filterNot { it.computer == computer })
 
     fun parse(raw: String): List<Note> = runCatching {
         val a = JSONArray(raw)

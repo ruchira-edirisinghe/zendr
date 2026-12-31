@@ -61,7 +61,23 @@ android {
         // iroh's libraries for computers.
         resources.excludes += listOf("win32-*/**", "linux-*/**", "darwin-*/**")
     }
-    testOptions { execution = "ANDROIDX_TEST_ORCHESTRATOR" }
+    testOptions {
+        execution = "ANDROIDX_TEST_ORCHESTRATOR"
+        unitTests {
+            // The screens, drawn on this computer (ScreensTest).
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                // Robolectric has no libraries for Windows on ARM: run Gradle on an x64 JDK there to include them.
+                if (System.getProperty("os.name").startsWith("Windows") && System.getProperty("os.arch") == "aarch64") it.exclude("**/ScreensTest*")
+            }
+        }
+    }
+    // A pretend Zendr for both kinds of tests.
+    sourceSets {
+        getByName("test").java.srcDir("src/sharedTest/java")
+        getByName("androidTest").java.srcDir("src/sharedTest/java")
+    }
 }
 
 dependencies {
@@ -87,6 +103,13 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // LiveTest over iroh, on a computer it has a library for (not Windows on ARM).
     testImplementation("net.java.dev.jna:jna:5.17.0")
+    // The app's own screens off a device, against the pretend Zendr.
+    testImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 
     // On-device tests (an emulator in CI): the real app against a fake Zendr.
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))

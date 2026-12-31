@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,22 +33,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,7 +48,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -91,7 +83,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -118,11 +109,16 @@ private val KEYS = listOf(
     Triple("⏎", "enter", "Enter"), Triple("^C", "ctrl+c", "Control C"),
 )
 
+/** More of them, for when they're asked for. Shift+Tab is how Claude Code changes its mode. */
+private val MORE = listOf(
+    Triple("⇧Tab", "shift+tab", "Shift Tab"), Triple("^D", "ctrl+d", "Control D"), Triple("^L", "ctrl+l", "Control L"), Triple("^R", "ctrl+r", "Control R"),
+    Triple("^Z", "ctrl+z", "Control Z"), Triple("PgUp", "pageup", "Page up"), Triple("PgDn", "pagedown", "Page down"), Triple("⌫", "backspace", "Backspace"),
+)
+
 private const val MIN_TEXT = 5f
 private const val MAX_TEXT = 22f
 
 /** One session on one computer: its screen, kept up to date, and ways to answer it. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -147,20 +143,28 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
     val list = rememberLazyListState()
     fun computer() = store.computers().firstOrNull { it.id == s.computer }
     val computerName = remember { computer()?.name.orEmpty() }
+    var moreKeys by remember { mutableStateOf(false) }
+    var queueing by remember { mutableStateOf<String?>(null) }
+    // Its state comes with the computer's desk, the moment it changes there.
+    val desk = Desks.of(s.computer).desk
+    val session = desk?.session(s.terminal)
+    LaunchedEffect(session?.status, session != null) { if (session != null) status = session.status }
+    val app = session?.app ?: s.app
+    val title = if (s.title == "Session" && session != null) session.title else s.title
+    val doer = remember { Doer(scope, snack, store, computer()) }
 
     // The screen stays on while you watch an agent work.
     val view = LocalView.current
     DisposableEffect(Unit) {
-        view.keepScreenOn = true
+        view.keepScreenOn = store.awake
         onDispose { view.keepScreenOn = false }
     }
 
-    // Read the screen about once a second while the app is in front, and the session's state
-    // now and then; at once after you press or send something.
+    // Read the screen about once a second while the app is in front, and at once after you press
+    // or send something.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(s.terminal, refreshNow) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var n = 0
             while (true) {
                 val c = computer()
                 if (c == null) {
@@ -175,12 +179,7 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
                         misses++
                         if (problem == Problem.Offline && misses >= HELP_AFTER + 1 && !helped) { help = true; helped = true }
                     }
-                if (n++ % 4 == 0) {
-                    runCatching { Api.state(store, c) }.onSuccess { spaces ->
-                        spaces.flatMap { it.sessions }.firstOrNull { it.terminal == s.terminal }?.let { status = it.status }
-                    }
-                }
-                delay(1200)
+                delay(if (status == "working") 800 else 1200)
             }
         }
     }
@@ -242,7 +241,7 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
     }
 
     // Shells get suggestions from the computer's command history, as on the computer.
-    val shell = s.app == null
+    val shell = app == null
     LaunchedEffect(input.text) {
         val c = computer()
         if (!shell || c == null || input.text.isBlank()) {
@@ -266,7 +265,10 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
         }
     }
 
-    fun press(key: String) = act { Api.keys(store, it, s.terminal, listOf(key)) }
+    fun press(key: String) {
+        view.tap(store)
+        act { Api.keys(store, it, s.terminal, listOf(key)) }
+    }
 
     fun sendInput() {
         val t = input.text.trim()
@@ -281,60 +283,50 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
         input = TextFieldValue(full, TextRange(full.length))
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusChip(status, compact = true)
-                            if (computerName.isNotEmpty()) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(computerName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+    Box(Modifier.fillMaxSize()) {
+      Column(Modifier.fillMaxSize()) {
+        Bar(
+            title, onBack = onBack,
+            sub = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(status)
+                    val on = listOfNotNull(session?.doing, computerName.takeIf { it.isNotEmpty() }).joinToString(" · ")
+                    Text(on, fontSize = 12.5.sp, color = tones.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                }
+            },
+        ) {
+            if (desk?.live == true && app != null) IconAction(Glyphs.Stack, "Queue something for ${title}") { queueing = "" }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More", tint = tones.text) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp), containerColor = tones.card) {
+                    @Composable
+                    fun item(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean = false, stay: Boolean = false, onClick: () -> Unit) = DropdownMenuItem(
+                        text = { Text(text, fontSize = 15.sp, color = tones.text) }, leadingIcon = { Icon(icon, null, tint = tones.muted, modifier = Modifier.size(19.dp)) },
+                        trailingIcon = if (on) ({ Icon(Glyphs.Tick, null, tint = tones.accent, modifier = Modifier.size(18.dp)) }) else null, onClick = { if (!stay) menu = false; onClick() },
+                    )
+                    item("Show on the computer", Glyphs.Laptop) { act { Api.focus(store, it, s.terminal); snack.showSnackbar("It's in front on ${it.name}") } }
+                    item("Copy the screen", Glyphs.Licence) {
+                        clipboard.setText(AnnotatedString(plain))
+                        scope.launch { snack.showSnackbar("Copied") }
                     }
-                },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Show on the computer") }, onClick = { menu = false; act { Api.focus(store, it, s.terminal) } })
-                        DropdownMenuItem(text = { Text("Copy the screen") }, onClick = {
-                            menu = false
-                            clipboard.setText(AnnotatedString(plain))
-                            scope.launch { snack.showSnackbar("Copied") }
-                        })
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Wrap long lines") },
-                            trailingIcon = { if (wrap) Icon(Icons.Default.Check, null) },
-                            onClick = { wrap = !wrap; store.wrap = wrap; menu = false },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Fit to the screen's width") },
-                            trailingIcon = { if (textSize == 0f) Icon(Icons.Default.Check, null) },
-                            onClick = { textSize = 0f; store.textSize = 0f; menu = false },
-                        )
-                        DropdownMenuItem(text = { Text("Bigger text") }, onClick = { textSize = ((if (textSize == 0f) fitSize else textSize) + 1f).coerceAtMost(MAX_TEXT); store.textSize = textSize })
-                        DropdownMenuItem(text = { Text("Smaller text") }, onClick = { textSize = ((if (textSize == 0f) fitSize else textSize) - 1f).coerceAtLeast(MIN_TEXT); store.textSize = textSize })
-                    }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snack) },
-    ) { pad ->
+                    HorizontalDivider(color = tones.line)
+                    item("Wrap long lines", Glyphs.Wrap, wrap) { wrap = !wrap; store.wrap = wrap }
+                    item("Fit to the screen's width", Glyphs.Eye, textSize == 0f) { textSize = 0f; store.textSize = 0f }
+                    item("Bigger text", Glyphs.Plus, stay = true) { textSize = ((if (textSize == 0f) fitSize else textSize) + 1f).coerceAtMost(MAX_TEXT); store.textSize = textSize }
+                    item("Smaller text", Glyphs.Text, stay = true) { textSize = ((if (textSize == 0f) fitSize else textSize) - 1f).coerceAtLeast(MIN_TEXT); store.textSize = textSize }
+                }
+            }
+        }
         // Nothing to show but the trouble: a screen for it. An offline blip keeps the screen, with a note.
         val shownProblem = problem?.takeIf { screen == null || it != Problem.Offline }
         if (shownProblem != null) ProblemView(
-            shownProblem, computerName.ifEmpty { "the computer" }, error, Modifier.padding(pad),
+            shownProblem, computerName.ifEmpty { "the computer" }, error,
             onRetry = { refreshNow++ }, onHelp = { help = true }, onPair = onPair, onBack = onBack,
-        ) else Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding()) {
+        ) else Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
             // ------------------------------------------------ the screen
             BoxWithConstraints(
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp)
-                    .background(palette.bg, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(16.dp)).background(palette.bg)
                     .pinchToZoom { zoom ->
                         val from = if (textSize == 0f) fitSize else textSize
                         textSize = (from * zoom).coerceIn(MIN_TEXT, MAX_TEXT)
@@ -345,7 +337,7 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
                 val measurer = rememberTextMeasurer()
                 // One monospace character's width in px at 10sp.
                 val charAt10 = remember(measurer, density) {
-                    measurer.measure("0000000000", TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp)).size.width / 10f
+                    measurer.measure("0000000000", TextStyle(fontFamily = Mono, fontSize = 10.sp)).size.width / 10f
                 }
                 val padPx = with(density) { 10.dp.toPx() }
                 val room = (constraints.maxWidth - 2 * padPx).coerceAtLeast(1f)
@@ -354,12 +346,14 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
                 SideEffect { fitSize = fit }
                 val size = if (textSize == 0f) fit else textSize
                 val lineWidthPx = maxOf(room, cols * charAt10 * size / 10f)
-                val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = size.sp, lineHeight = (size * 1.22f).sp, color = palette.fg)
+                val style = TextStyle(fontFamily = Mono, fontSize = size.sp, lineHeight = (size * 1.22f).sp, color = palette.fg)
                 val atBottom by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 24 } }
                 val hScroll = rememberScrollState()
 
                 when {
-                    screen == null -> Text("Connecting…", color = palette.fg.copy(alpha = 0.7f), modifier = Modifier.align(Alignment.Center))
+                    screen == null -> Column(Modifier.padding(16.dp).semantics { contentDescription = "Loading" }, verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                        listOf(0.5f, 0.82f, 0.64f, 0.3f, 0.74f, 0.58f).forEach { Bone(Modifier.fillMaxWidth(it).height(12.dp)) }
+                    }
                     else -> SelectionContainer {
                         Box(if (wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(hScroll)) {
                             // Newest at the bottom, and kept there while you're there.
@@ -392,52 +386,49 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
                         ExtendedFloatingActionButton(
                             onClick = { scope.launch { list.scrollToItem(0) } },
                             icon = { Icon(Icons.Default.KeyboardArrowDown, null) },
-                            text = { Text("New output") },
+                            text = { Text("New output") }, containerColor = tones.fill, contentColor = tones.onFill,
                         )
                     } else {
-                        SmallFloatingActionButton(onClick = { scope.launch { list.scrollToItem(0) } }) {
+                        SmallFloatingActionButton(onClick = { scope.launch { list.scrollToItem(0) } }, containerColor = tones.raised, contentColor = tones.text) {
                             Icon(Icons.Default.KeyboardArrowDown, "Jump to the newest")
                         }
                     }
                 }
                 if (error != null && screen != null) {
                     Text(
-                        "Reconnecting to ${computerName.ifEmpty { "the computer" }}… Tap for help", color = Color.White, fontSize = 12.sp,
+                        "Reconnecting to ${computerName.ifEmpty { "the computer" }}… Tap for help", color = tones.canvas, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                            .background(Red.copy(alpha = 0.85f), RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                            .clickable { help = true }.padding(horizontal = 12.dp, vertical = 4.dp),
+                            .background(tones.working)
+                            .clickable { help = true }.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
 
             // ------------------------------------------------ what the agent is asking
-            if (choices.isNotEmpty()) {
-                Text("Choose an answer", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Red, modifier = Modifier.padding(start = 14.dp, top = 8.dp))
-                LazyRow(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(choices, key = { it.key }) { c ->
-                        FilledTonalButton(onClick = { press(c.key) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
-                            Text(c.key, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(8.dp))
-                            Text(c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+            AnimatedVisibility(choices.isNotEmpty()) {
+                // The last ones, while they go.
+                val shownChoices = remember { mutableStateOf(choices) }.also { if (choices.isNotEmpty()) it.value = choices }.value
+                Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp)) {
+                    Text("Choose an answer", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tones.blocked, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+                    AnswerChips(shownChoices.map { Answer(it.key, it.label, it.label) }, full = true) { press(it.key) }
+                }
+            }
+
+            // ------------------------------------------------ what waits for it
+            desk?.queue?.get(s.terminal)?.takeIf { it.isNotEmpty() }?.let { waiting ->
+                Column(Modifier.padding(horizontal = 10.dp).padding(top = 8.dp).fillMaxWidth().background(tones.card, RoundedCornerShape(14.dp)).padding(vertical = 2.dp)) {
+                    for (q in waiting.take(3)) QueuedRow(q) { doer.run { Api.unqueue(store, it, s.terminal, q.id) } }
+                    if (waiting.size > 3) Text("and ${waiting.size - 3} more", fontSize = 12.5.sp, color = tones.dim, modifier = Modifier.padding(start = 38.dp, bottom = 9.dp))
                 }
             }
 
             // ------------------------------------------------ keys
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                KEYS.forEach { (label, key, name) ->
-                    Surface(
-                        onClick = { press(key) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.weight(1f).height(44.dp).semantics { contentDescription = name },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(label, fontSize = if (label.length > 2) 13.sp else 17.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                AnimatedVisibility(moreKeys) { KeyRow(MORE, Modifier.padding(bottom = 5.dp)) { press(it) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    KeyRow(KEYS, Modifier.weight(1f)) { press(it) }
+                    KeyCap("•••", "More keys", Modifier.width(38.dp), moreKeys) { view.tap(store); moreKeys = !moreKeys }
                 }
             }
 
@@ -448,16 +439,16 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
                         Surface(
                             onClick = { input = TextFieldValue(cmd, TextRange(cmd.length)) },
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color = tones.fill.copy(alpha = 0.2f),
                         ) {
-                            Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                            Text(cmd, fontFamily = Mono, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = tones.accent, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                         }
                     }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                val ghostColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                val ghostColor = tones.dim
                 TextField(
                     value = input,
                     onValueChange = { input = it },
@@ -467,13 +458,14 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
                             acceptSuggestion(); true
                         } else false
                     },
-                    placeholder = { Text(if (shell) "Type a command…" else "Reply to ${s.title}…") },
+                    placeholder = { Text(if (shell) "Type a command…" else "Message $title…", color = tones.dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     maxLines = 5,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = TextFieldDefaults.colors(
+                        focusedContainerColor = tones.card, unfocusedContainerColor = tones.card, cursorColor = tones.accent,
                         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
                     ),
-                    textStyle = TextStyle(fontFamily = if (shell) FontFamily.Monospace else FontFamily.Default, fontSize = 15.sp),
+                    textStyle = TextStyle(fontFamily = if (shell) Mono else Sans, fontSize = 15.sp),
                     visualTransformation = GhostText(ghost, ghostColor),
                     keyboardOptions = KeyboardOptions(
                         imeAction = ImeAction.Send,
@@ -482,18 +474,46 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
                     ),
                     keyboardActions = KeyboardActions(onSend = { sendInput() }),
                     trailingIcon = if (ghost.isNotEmpty()) {
-                        { IconButton(onClick = { acceptSuggestion() }) { Text("⇥", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary) } }
+                        { IconButton(onClick = { acceptSuggestion() }) { Text("⇥", fontSize = 18.sp, color = tones.accent) } }
                     } else null,
                 )
                 Spacer(Modifier.width(6.dp))
-                FilledIconButton(onClick = { sendInput() }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "Send")
+                // While an agent works, what you write can also wait until it's free.
+                AnimatedVisibility(!shell && desk?.live == true && desk.queue != null && status == "working" && input.text.isNotBlank()) {
+                    SendKey(Glyphs.Stack, "Queue it for later", tones.raised, tones.text) { queueing = input.text; input = TextFieldValue("") }
                 }
+                SendKey(if (input.text.isBlank()) Glyphs.Enter else Glyphs.Up, if (input.text.isBlank()) "Press Enter" else "Send", tones.fill, tones.onFill) { view.tap(store); sendInput() }
             }
         }
+      }
+      SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = 130.dp))
     }
 
+    queueing?.let { first -> QueueDialog(doer, session ?: Session(s.terminal, title, app, status, ""), first) { queueing = null } }
     if (help) ConnectionHelp(computerName.ifEmpty { "the computer" }, computer()?.node != null, onRetry = { help = false; refreshNow++ }, onClose = { help = false })
+}
+
+@Composable
+private fun SendKey(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, back: Color, ink: Color, onClick: () -> Unit) {
+    Box(Modifier.padding(start = 6.dp).size(50.dp).press(RoundedCornerShape(17.dp), label = label, onClick = onClick).background(back).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(21.dp))
+    }
+}
+
+@Composable
+private fun KeyRow(keys: List<Triple<String, String, String>>, modifier: Modifier = Modifier, onPress: (String) -> Unit) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        for ((label, key, name) in keys) KeyCap(label, name, Modifier.weight(1f)) { onPress(key) }
+    }
+}
+
+@Composable
+private fun KeyCap(label: String, name: String, modifier: Modifier, on: Boolean = false, onClick: () -> Unit) {
+    val t = tones
+    Box(
+        modifier.height(44.dp).press(RoundedCornerShape(11.dp), label = name, onClick = onClick).background(if (on) t.fill.copy(alpha = 0.25f) else t.card).semantics { contentDescription = name },
+        contentAlignment = Alignment.Center,
+    ) { if (label == "⏎") Icon(Glyphs.Enter, null, tint = t.text, modifier = Modifier.size(19.dp)) else Text(label, fontSize = if (label.length > 2) 12.sp else 16.sp, fontWeight = FontWeight.Medium, color = if (on) t.accent else t.text, maxLines = 1, softWrap = false) }
 }
 
 /** The rest of a suggested command after what's typed, in grey (Warp's ghost text). */

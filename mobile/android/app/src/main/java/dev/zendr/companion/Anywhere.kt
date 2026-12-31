@@ -25,7 +25,6 @@ import java.io.IOException
 object Anywhere {
     private val ALPN = "zendr/companion/1".toByteArray()
     private const val CONNECT_MS = 15_000L
-    private const val ANSWER_MS = 20_000L
     private const val MOST = 16_777_216u
 
     private var app: Context? = null
@@ -60,7 +59,7 @@ object Anywhere {
     }
 
     /** One HTTP request to the computer with this key, and its whole answer. */
-    suspend fun request(node: String, bytes: ByteArray): ByteArray {
+    suspend fun request(node: String, bytes: ByteArray, patience: Long): ByteArray {
         try {
             var c = connection(node)
             // A connection that died while the phone slept says so only now: once more, on a new
@@ -74,7 +73,7 @@ object Anywhere {
                 withTimeout(CONNECT_MS) { c.openBi() }
             }
             try {
-                return withTimeout(ANSWER_MS) { exchange(stream, bytes) }
+                return withTimeout(patience) { exchange(stream, bytes) }
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
                 drop(node, c)
