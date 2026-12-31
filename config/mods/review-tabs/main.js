@@ -7,7 +7,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, hc, notify, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, nextCommand, appHome, home, readTextFile, writeTextFile, focused } from "herdr";
-import { CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
+import { ink, CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
 
 // A session's own colour (mods/session-color), by terminal address.
 const ownColor = (address) => (feature("session_colors") && address ? hue((shared("agent.colors") ?? {})[address]) : null);
@@ -61,7 +61,7 @@ function openCommands(mode) {
   const tab = spaces().flatMap(s => s.tabs).find(c => c.id === f?.tab);
   const name = pane?.program?.name ?? "";
   const shell = /pwsh|powershell/i.test(name) ? "PowerShell" : /cmd/i.test(name) ? "cmd.exe" : /bash|zsh|fish|\bsh\b/i.test(name) ? name : null;
-  openOverlay({ mod: "commands", kind: "dialog", width: 640, height: 480,
+  openOverlay({ mod: "commands", kind: "dialog", width: 680, height: 540,
     props: { mode, terminal: f?.terminal ?? null, cwd: f?.cwd ?? null, shell, where: tab ? label(tab, pane) : null } });
 }
 
@@ -103,7 +103,7 @@ function pickFocusedColor() {
   if (!address) return;
   const tab = spaces().flatMap(s => s.tabs).find(c => c.id === f.tab);
   const lead = panes().find(p => p.tab === f.tab && p.program?.agent) ?? panes().find(p => p.tab === f.tab);
-  openOverlay({ mod: "session-color", kind: "popup", width: 268, props: { kind: "agent", id: address, name: tab ? label(tab, lead) : null } });
+  openOverlay({ mod: "session-color", kind: "popup", width: 280, props: { kind: "agent", id: address, name: tab ? label(tab, lead) : null } });
 }
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -150,7 +150,7 @@ export default class Tabs extends View {
         else if (command === "command-search") openCommands("history");
         else if (command === "ask-ai") openCommands("ai");
         else if (command === "search" || command === "code-search") openSearch(command === "code-search" ? "code" : "all");
-        else if (command === "launch") { if (feature("launch_configs")) openOverlay({ mod: "launch", kind: "dialog", width: 520, height: 460 }); }
+        else if (command === "launch") { if (feature("launch_configs")) openOverlay({ mod: "launch", kind: "dialog", width: 560, height: 520 }); }
         cx.notify();
       }
     });
@@ -314,6 +314,19 @@ export default class Tabs extends View {
     }
   }
 
+  // The right-hand panels (hub, alerts and graph; changes) take turns when both would squeeze
+  // the terminal: the one just opened stays.
+  oneSide(side, panel) {
+    const a = Boolean(side && !side.hidden), b = Boolean(panel && panel !== side && !panel.hidden), was = this.sides ?? { a: false, b: false };
+    const shown = (id, width) => { const n = find(layout(), id); return n && !n.hidden ? width : 0; };
+    const room = (this.barWidth ?? 2000) - (side?.size?.px ?? 352) - (panel?.size?.px ?? 380) - shown("explorer", 260) - shown("code", 420);
+    if (a && b && room < 560) {
+      const drop = was.a && !was.b ? side : panel;
+      this.sides = { a: drop !== side, b: drop === side };
+      run("layout.hide", { id: drop.id });
+    } else this.sides = { a, b };
+  }
+
   // The side panel is remembered per space: switching shows that space's choice
   // (closed if it never had one), and opening or closing it records it.
   syncPanel(space, panel, body, enabled) {
@@ -424,6 +437,7 @@ export default class Tabs extends View {
     this.syncPanel(space, panel, body, enabled);
     this.syncViews(space, root);
     const side = find(root, "side");
+    this.oneSide(side, panel);
     const sideOn = (child) => Boolean(side && !side.hidden && side.active === child);
     const viewOn = (id) => { const n = find(root, id); return Boolean(n && !n.hidden); };
     // The panels, in one dark well: the ones showing are white, and say their name when there's room.
@@ -468,7 +482,7 @@ export default class Tabs extends View {
           // Settings → Notifications: a number, a dot, or nothing; a moon while do not disturb is on.
           (unread > 0 && badge !== "none") || quiet ? h_flex().gap(4).items_center()
             .when(unread > 0 && badge === "count", el => el.child(div().min_w(17).h(17).px(4).rounded(9).bg(t.blocked).flex().items_center().justify_center()
-              .text_size(10.5).font_bold().text_color("#0b0b0d").child(unread > 99 ? "99+" : String(unread))))
+              .text_size(10.5).font_bold().text_color(ink(t.blocked)).child(unread > 99 ? "99+" : String(unread))))
             .when(unread > 0 && badge === "dot", el => el.child(div().size(7).rounded(4).bg(t.blocked)))
             .when(quiet, el => el.child(svg("mods/inbox/moon.svg").size(12).text_color(t.working))) : null))))
       .when(w?.buttons, el => el.child(windowButton("minimize", w.platform === "windows" ? svg("mods/review-tabs/win-min.svg").size(17) : "−", () => run("window.minimize")))
