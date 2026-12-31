@@ -400,10 +400,12 @@ export default class Tabs extends View {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
       const name = label(c, lead);
       const tint = ownColor(lead?.terminal);
-      return h_flex().id(`tab-${c.id}`).role("tab").aria_selected(c.active).h(38).px(11).gap(8).rounded(CONTROL).items_center().flex_none().cursor_pointer().text_size(16).font_bold()
+      return h_flex().id(`tab-${c.id}`).role("tab").aria_selected(c.active).h(36).pl(12).pr(c.active ? 7 : 12).gap(8).rounded(CONTROL).items_center().flex_none().cursor_pointer().text_size(14).font_semibold()
+        // Each tab is its own card, like the sessions beside it: the open one lighter with a blue edge.
+        .border_1().border_color(c.active ? t.accent : t.border).bg(c.active ? t.selected : t.raised)
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
-        .text_color(c.active ? t.foreground : t.dim + "c0").hover(s => s.bg(t.hover).when(!c.active, el => el.text_color(t.muted)))
+        .text_color(c.active ? t.foreground : t.muted).hover(s => c.active ? s : s.bg(t.selected).text_color(t.foreground))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
@@ -456,11 +458,11 @@ export default class Tabs extends View {
     const more = () => openOverlay({ mod: "review-menu", kind: "popup", width: 268, props: { tab: "more", target: { id: selected, space: space?.id } } });
     const windowButton = (id, icon, action, danger = false) => div().id(id).w(42).h(34).flex_none().flex().items_center().justify_center().rounded(8).text_color(t.muted)
       .hover(s => danger ? s.bg("#e5484d").text_color("#ffffff") : s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).on_click(action).child(icon);
-    return h_flex().size_full().min_w(0).pr(8).pl(w?.platform === "macos" ? lightsPadding : 4).gap(4).items_center()
+    return h_flex().size_full().min_w(0).pr(8).pl(w?.platform === "macos" ? lightsPadding : 12).gap(4).items_center()
       .on_size_change((size, cx) => { const w = size.width / (settings().zoom || 1); if (Math.abs(w - (this.barWidth ?? 0)) > 1) { this.barWidth = w; cx.notify(); } })
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
-      .child(h_flex().id("tab-scroll").flex_initial().min_w(0).h_full().items_center().gap(4).overflow_x_scroll().track_scroll(this.scroll)
+      .child(h_flex().id("tab-scroll").flex_initial().min_w(0).h_full().items_center().gap(8).overflow_x_scroll().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
       .child(iconButton(t, "tab-new", "mods/workspace-chrome/plus.svg", "New tab or terminal (Ctrl+Shift+T)", () => openOverlay({ mod: "new-menu", kind: "popup", width: 260, height: 512 })))
