@@ -129,7 +129,7 @@ export default class Inbox extends View {
   }
 
   render(cx) {
-    const t = theme(), log = shared("inbox.log") ?? [], prefs = shared("notify.prefs") ?? {};
+    const t = theme(), log = (shared("inbox.log") ?? []).filter((e) => Number.isFinite(e?.at)), prefs = shared("notify.prefs") ?? {};
     const unread = log.filter((e) => !e.read).length;
     const quiet = (prefs.quiet_until ?? 0) > Date.now();
     const waiting = log.filter((e) => !e.read && kindOf(e) === "blocked");
