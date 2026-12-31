@@ -14,6 +14,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle, Editor, EditorState, Input, InputState } from "gpui-base";
 import { props, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, nextCommand, run, panes, focused, spaces, shared, setShared, layout, appHome } from "herdr";
 import { detect, fileIcon, folderIcon, languages, loadExtras, PLAIN } from "./lang.js";
+import { CARD, CONTROL, heading, iconButton, primary, outline, well, count, bone, arrive } from "./ui.js";
 
 // Settings → Features (on unless turned off): code_edit, code_zoom, file_icons, vscode_ext.
 const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
@@ -231,7 +232,7 @@ const MARK = { A: "ansi2", M: "blocked", D: "ansi1", U: "ansi1" };
 const MARK_WORD = { A: "Added", M: "Modified", D: "Deleted", U: "Conflict" };
 // Which view holds which review-file pane (the views share one VM): pane id → { token, at }.
 const claims = globalThis[Symbol.for("review-file.claims")] ??= new Map();
-const TREE_ROW = 26, MAX_FILES = 100000;
+const TREE_ROW = 30, MAX_FILES = 100000;
 const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
 
 // The shortcuts sheet (F1), in groups.
@@ -1277,27 +1278,22 @@ export default class ReviewFile extends View {
 
   // A button: an icon and/or words, and a tooltip saying what it does.
   button(t, id, label, action, enabled = true, active = false, { icon, tip, accent } = {}) {
-    return div().id(id).h(28).px(label ? 10 : 7).gap(6).flex().flex_none().items_center().rounded(7).border_1().text_size(11.5)
-      .border_color(active ? t.accent : accent ? t.accent : t.border)
-      .when(active, e => e.bg(t.selected)).when(Boolean(accent) && enabled, e => e.bg(t.accent).text_color(t.accent_foreground ?? t.background))
+    const lit = Boolean(accent) && enabled;
+    return div().id(id).role("button").h(32).px(label ? 12 : 8).gap(7).flex().flex_none().items_center().rounded(CONTROL).text_size(12.5).font_semibold()
+      .bg(lit ? t.solid : active ? t.selected : "#00000000").text_color(lit ? t.solid_foreground : !enabled ? t.dim + "80" : active ? t.foreground : t.muted)
       .when(Boolean(tip), e => e.tooltip(tip))
-      .when(!accent || !enabled, e => e.text_color(enabled ? t.foreground : t.dim))
-      .when(enabled, e => e.cursor_pointer().hover(s => s.bg(accent ? t.accent : t.hover).opacity(accent ? 0.9 : 1)).on_click((_e, cx) => action(cx)))
-      .when(Boolean(icon), e => e.child(svg(icon).size(14))).when(Boolean(label), e => e.child(label));
+      .when(enabled, e => e.cursor_pointer().hover(s => lit ? s.opacity(0.9) : s.bg(active ? t.selected : t.hover).text_color(t.foreground)).on_click((_e, cx) => action(cx)))
+      .when(Boolean(icon), e => e.child(svg(icon).size(15))).when(Boolean(label), e => e.child(label));
   }
 
-  // A segmented control: [[id, label, icon, tip, on, action, enabled]].
+  // A few choices in a dark well, the picked one white: [[id, label, icon, tip, on, action, enabled]].
   segments(t, items) {
-    const out = h_flex().h(28).flex_none().rounded(7).overflow_hidden().border_1().border_color(t.border).text_size(11.5).text_color(t.muted);
-    items.forEach(([id, label, icon, tip, on, action, enabled = true], i) => {
-      if (i) out.child(div().w(1).h_full().bg(t.border));
-      out.child(div().id(id).h_full().px(10).gap(6).flex().items_center().tooltip(tip)
-        .when(on, e => e.bg(t.selected).text_color(t.foreground))
-        .when(enabled, e => e.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => action(cx)))
-        .when(!enabled, e => e.opacity(0.45))
-        .child(svg(icon).size(13)).when(!this.narrow, e => e.child(label)));
-    });
-    return out;
+    return h_flex().h(34).p(3).gap(2).flex_none().rounded(CONTROL).bg(t.canvas ?? t.raised).text_size(12.5).font_semibold().children(items.map(([id, label, icon, tip, on, action, enabled = true]) =>
+      div().id(id).role("tab").aria_selected(on).h_full().px(10).gap(6).flex().items_center().rounded(8).tooltip(tip)
+        .bg(on ? t.solid : "#00000000").text_color(on ? t.solid_foreground : t.muted)
+        .when(enabled, e => e.cursor_pointer().when(!on, e => e.hover(s => s.bg(t.hover).text_color(t.foreground))).on_click((_e, cx) => action(cx)))
+        .when(!enabled, e => e.opacity(0.4))
+        .child(svg(icon).size(14)).when(!this.narrow, e => e.child(label))));
   }
 
   // One of Split / Code / Terminal.
@@ -1320,63 +1316,60 @@ export default class ReviewFile extends View {
   explorerPane(t, full = false) {
     const name = this.root ? this.root.split(/[\\/]/).pop() : "";
     const dirty = new Set(this.tabs.filter(x => x.dirty).map(x => x.path));
-    const fileRow = (id, path, label, depth, mark, dim, mode) => h_flex().id(id).w_full().h(TREE_ROW).flex_none().pl(10 + depth * 14).pr(10).gap(7).items_center().cursor_pointer().rounded(6)
-      .when(path === this.path, e => e.bg(t.selected)).hover(s => s.bg(t.hover))
+    const fileRow = (id, path, label, depth, mark, dim, mode) => h_flex().id(id).w_full().h(TREE_ROW).flex_none().pl(10 + depth * 14).pr(10).gap(8).items_center().cursor_pointer().rounded(9)
+      .when(path === this.path, e => e.bg(t.selected)).hover(s => s.bg(path === this.path ? t.selected : t.hover))
       .tooltip(`${path}${mark ? ` · ${MARK_WORD[mark]}` : ""}. Click to preview, double-click to keep it open.`)
       .on_click((e, cx) => this.openPath(path, cx, { mode, pin: e.click_count >= 2 }))
       .child(this.fileGlyph(path))
       .child(h_flex().flex_1().min_w(0).child(div().truncate().text_color(mark ? t[MARK[mark]] : t.foreground).child(label))
-        .when(Boolean(dim), e => e.child(div().pl(6).truncate().text_size(10.5).text_color(t.dim).child(dim))))
+        .when(Boolean(dim), e => e.child(div().pl(7).truncate().text_size(11.5).text_color(t.dim).child(dim))))
       .when(dirty.has(path), e => e.child(div().size(7).flex_none().rounded(4).bg(t.foreground).tooltip("Unsaved changes")))
-      .when(Boolean(mark), e => e.child(div().flex_none().w(14).text_center().text_size(10.5).font_semibold().text_color(t[MARK[mark]]).child(mark)));
+      .when(Boolean(mark), e => e.child(div().flex_none().w(14).text_center().text_size(11.5).font_bold().text_color(t[MARK[mark]]).child(mark)));
     const treeRow = (r) => r.dir
-      ? h_flex().id(`dir-${r.path}`).w_full().h(TREE_ROW).flex_none().pl(10 + r.depth * 14).pr(10).gap(6).items_center().cursor_pointer().rounded(6).hover(s => s.bg(t.hover))
+      ? h_flex().id(`dir-${r.path}`).w_full().h(TREE_ROW).flex_none().pl(10 + r.depth * 14).pr(10).gap(7).items_center().cursor_pointer().rounded(9).hover(s => s.bg(t.hover))
           .on_click((_e, cx) => this.toggleDir(r.path, cx))
           .child(svg(`mods/files/chevron-${r.open ? "down" : "right"}.svg`).size(11).flex_none().text_color(t.dim))
           .child(svg(folderIcon(r.open)).size(14).flex_none().text_color(t.muted))
           .child(div().flex_1().min_w(0).truncate().child(r.name))
           .when(this.markedDirs.has(r.path), e => e.child(div().w(6).h(6).flex_none().rounded(3).bg(t.blocked).tooltip("Has changes")))
       : fileRow(`file-${r.path}`, r.path, r.name, r.depth, this.marks[r.path], null, "edit");
-    const section = (label, extra) => h_flex().h(28).flex_none().px(12).gap(6).items_center().text_size(10.5).font_semibold().text_color(t.muted)
-      .child(div().flex_1().truncate().child(label)).when(Boolean(extra), e => e.child(extra));
-    const tool = (id, icon, tip, action) => div().id(id).size(22).flex_none().flex().items_center().justify_center().rounded(5).text_color(t.dim)
-      .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click((_e, cx) => action(cx)).child(svg(icon).size(13));
+    const section = (label, extra) => h_flex().flex_none().px(14).pt(12).pb(6).gap(7).items_center().text_size(13).font_semibold().text_color(t.muted)
+      .child(div().min_w(0).truncate().child(label)).when(Boolean(extra), e => e.child(extra));
     // overflow_y_scrollbar() wraps its element, so both lists sit absolutely in a sized box.
     const shown = this.changes.slice(0, 500);
-    return v_flex().when(full, e => e.size_full()).when(!full, e => e.w(270).flex_none().h_full().border_r(1).border_color(t.border))
-      .min_h(0).bg(t.chrome ?? t.background).text_size(12.5)
-      .child(h_flex().h(36).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(svg(ICON("files")).size(14).text_color(t.muted))
-        .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child("EXPLORER"))
-        .child(tool("rf-quick-open", ICON("search"), "Quick open a file (Ctrl+P)", cx => this.part === "explorer" ? setShared("review-file.ask", { what: "quick-open", at: Date.now() }) : this.openPalette("files", cx)))
-        .child(tool("rf-collapse", "mods/files/chevron-right.svg", "Close every folder", cx => this.collapseAll(cx)))
-        .child(tool("rf-refresh", ICON("goto"), "Reload the files", cx => this.loadFiles(cx, true))))
-      .when(this.isGit, e => e.child(section(`CHANGES`, div().px(6).h(16).rounded(8).flex().items_center().bg(this.changes.length ? t.blocked + "26" : t.raised)
-          .text_color(this.changes.length ? t.blocked : t.dim).child(String(this.changes.length))))
+    const waiting = !this.treeRows.length && !this.treeError && this.filesLoading;
+    return v_flex().when(full, e => e.size_full()).when(!full, e => e.w(270).flex_none().h_full().bg(t.canvas ?? t.chrome))
+      .min_h(0).text_size(13)
+      .child(h_flex().flex_none().pl(14).pr(6).pt(12).pb(4).gap(2).items_center()
+        .child(div().flex_1().min_w(0).child(heading(t, "Files", full ? 20 : 17)))
+        .child(iconButton(t, "rf-quick-open", ICON("search"), "Quick open a file (Ctrl+P)", cx => this.part === "explorer" ? setShared("review-file.ask", { what: "quick-open", at: Date.now() }) : this.openPalette("files", cx), { size: 32, glyph: 15 }))
+        .child(iconButton(t, "rf-collapse", "mods/files/chevron-right.svg", "Close every folder", cx => this.collapseAll(cx), { size: 32, glyph: 14 }))
+        .child(iconButton(t, "rf-refresh", ICON("goto"), "Reload the files", cx => this.loadFiles(cx, true), { size: 32, glyph: 15 })))
+      .when(this.isGit, e => e.child(section("Changed", count(t, this.changes.length, this.changes.length ? "blocked" : null)))
         .child(div().flex_none().h(Math.min(220, Math.max(1, shown.length) * TREE_ROW) + 4).relative()
           .child(v_flex().id("review-changes-list").absolute().inset_0().px(4).overflow_y_scroll()
             .children(shown.map(c => {
               const slash = c.path.lastIndexOf("/");
               return fileRow(`change-${c.path}`, c.path, c.path.slice(slash + 1), 0, c.status, slash > 0 ? c.path.slice(0, slash) : "", "review");
             }))
-            .when(!shown.length, e => e.child(div().px(10).py(5).text_size(11.5).text_color(t.dim).child("No uncommitted changes")))))
-        .child(div().h(1).mx(12).mt(6).flex_none().bg(t.border)))
-      .child(section(name.toUpperCase(), null))
+            .when(!shown.length, e => e.child(div().px(10).py(5).text_size(12.5).text_color(t.dim).child("No uncommitted changes"))))))
+      .child(section(name || "Folder", null))
       .child(div().flex_1().min_h(0).relative()
         // A plain list like the Files panel's: open folders only, at most 5,000 rows.
         .child(v_flex().id("review-tree").absolute().inset_0().px(4).overflow_y_scroll().pb(8).children(this.treeRows.slice(0, 5000).map(treeRow))
-          .when(this.treeRows.length > 5000, e => e.child(div().px(12).py(4).text_size(10).text_color(t.dim).child("Showing the first 5,000 rows: close some folders"))))
+          .when(waiting, e => e.children(Array.from({ length: 9 }, (_, i) => h_flex().h(TREE_ROW).flex_none().pl(10 + (i % 3 ? 14 : 0)).gap(9).items_center()
+            .child(bone(t, `tree-g${i}`, 14, 14, i, 4)).child(bone(t, `tree-w${i}`, 70 + (i * 37) % 90, 9, i)))))
+          .when(this.treeRows.length > 5000, e => e.child(div().px(12).py(4).text_size(11.5).text_color(t.dim).child("Showing the first 5,000 rows: close some folders"))))
         .child(Scrollbar.vertical("review-tree").absolute().inset_0())
-        .when(!this.treeRows.length, e => e.child(div().absolute().top(4).px(12).text_size(11.5).text_color(t.dim).child(this.treeError || (this.filesLoading ? "Loading files…" : "No files")))))
-      .when(Boolean(this.limited), e => e.child(div().px(12).py(4).text_size(10).text_color(t.dim).child("Showing the first 100,000 files")));
+        .when(!this.treeRows.length && !waiting, e => e.child(div().absolute().top(4).px(14).text_size(12.5).text_color(t.dim).child(this.treeError || "No files here"))))
+      .when(Boolean(this.limited), e => e.child(div().px(14).py(4).text_size(11.5).text_color(t.dim).child("Showing the first 100,000 files")));
   }
 
   // The layout's left block: the shown space's files. Opening one shows it in the code block.
   renderExplorer(cx) {
     const t = theme(), current = shared("review-file.current");
     if (current?.root === this.root && current.path !== this.path) { this.path = current.path; this.reveal(this.path); this.flatten(); }
-    return v_flex().id("review-explorer-block").size_full().min_h(0).rounded(10).overflow_hidden().border_1().border_color(t.border)
-      .bg(t.chrome ?? t.background).text_color(t.foreground)
+    return v_flex().id("review-explorer-block").size_full().min_h(0).overflow_hidden().text_color(t.foreground)
       .when(Boolean(this.error), e => e.child(div().px(12).py(6).text_size(11).text_color(t.ansi1).child(this.error)))
       .child(this.explorerPane(t, true));
   }
@@ -1390,25 +1383,23 @@ export default class ReviewFile extends View {
         .tooltip(tab.dirty ? "Unsaved changes: close (Ctrl+W)" : "Close (Ctrl+W)")
         .on_click((_e, cx) => { cx.stop_propagation(); this.closeTab(tab, cx); })
         .child(tab.dirty ? div().size(8).rounded(4).bg(on ? t.foreground : t.muted) : svg(ICON("close")).size(11));
-      return h_flex().id(`rf-tab-${tab.key}`).h_full().pl(12).pr(6).gap(7).flex_none().items_center().cursor_pointer().relative()
-        .bg(on ? t.background : t.chrome ?? t.background).text_color(on ? t.foreground : t.muted)
-        .border_r(1).border_color(t.border).hover(s => s.text_color(t.foreground))
+      return h_flex().id(`rf-tab-${tab.key}`).h(32).pl(11).pr(6).gap(7).flex_none().items_center().cursor_pointer().rounded(CONTROL)
+        .bg(on ? t.selected : "#00000000").text_color(on ? t.foreground : t.muted).when(on, e => e.font_semibold())
+        .hover(s => s.text_color(t.foreground).bg(on ? t.selected : t.hover))
         .tooltip(`${tab.path}${tab.rev ? ` at ${tab.rev.slice(0, 8)}` : ""}${tab.preview ? " · preview (double-click to keep)" : ""}`)
         .on_click((e, cx) => { if (e.click_count >= 2) tab.preview = false; if (tab !== this.current) this.activate(tab, cx); cx.notify(); })
         .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); this.closeTab(tab, cx); })
-        .when(on, e => e.child(div().absolute().top(0).left(0).right(0).h(2).bg(t.accent)))
         .child(this.fileGlyph(tab.path, 14, tab.lang))
-        .child(div().max_w(180).truncate().text_size(12.5).when(tab.preview, e => e.italic()).child(name))
+        .child(div().max_w(180).truncate().text_size(13).when(tab.preview, e => e.italic()).child(name))
         .when(Boolean(tab.rev), e => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`@${tab.rev.slice(0, 7)}`)))
         .when(tab.mode === "review" && !tab.rev && Boolean(this.marks[tab.path]), e => e.child(div().flex_none().text_size(10.5).font_semibold().text_color(t[MARK[this.marks[tab.path]]]).child(this.marks[tab.path])))
         .child(close);
     };
-    const action = (id, icon, tip, fn) => div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted)
-      .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click((_e, cx) => fn(cx)).child(svg(icon).size(14));
-    return h_flex().w_full().min_w(0).h(36).flex_none().items_stretch().bg(t.chrome ?? t.background).border_b(1).border_color(t.border)
-      .child(h_flex().id("rf-tabs").flex_1().min_w(0).h_full().items_stretch().overflow_x_scrollbar().children(this.tabs.map(item))
-        .when(!this.tabs.length, e => e.child(h_flex().px(14).items_center().text_size(12).text_color(t.dim).child("No open files"))))
-      .child(h_flex().flex_none().px(6).gap(2).items_center().border_l(1).border_color(t.border)
+    const action = (id, icon, tip, fn) => iconButton(t, id, icon, tip, fn, { size: 32, glyph: 15 });
+    return h_flex().w_full().min_w(0).h(46).pl(7).pr(7).gap(6).flex_none().items_center()
+      .child(h_flex().id("rf-tabs").flex_1().min_w(0).h_full().gap(4).items_center().overflow_x_scrollbar().children(this.tabs.map(item))
+        .when(!this.tabs.length, e => e.child(div().px(9).text_size(15).font_bold().text_color(t.foreground).child("Code"))))
+      .child(h_flex().flex_none().gap(2).items_center()
         .child(action("rf-open", ICON("search"), "Quick open a file (Ctrl+P)", cx => this.openPalette("files", cx)))
         .child(action("rf-split", ICON("split"), "Split the editor: this file in another code view (Ctrl+\\)", () => this.splitEditor()))
         .when(feature("vscode_ext"), e => e.child(action("rf-vscode", ICON("puzzle"), "VS Code extensions: themes, code colours and file types", () => run("mod.open", { name: "vscode" }))))
@@ -1420,7 +1411,7 @@ export default class ReviewFile extends View {
     const tab = this.current, path = this.path, mode = this.mode;
     const parts = (path ?? "").split("/"), name = parts.pop(), status = path && !tab?.rev ? this.marks[path] ?? "" : "";
     const hasChanges = this.hunks.length > 0;
-    return h_flex().w_full().min_w(0).min_h(44).flex_none().flex_wrap().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
+    return h_flex().w_full().min_w(0).flex_none().flex_wrap().px(9).pt(1).pb(9).gap(8).items_center()
       .child(this.part
         ? this.button(t, "review-explorer", this.narrow ? null : "Files", () => run("layout.toggle", { id: "explorer" }), true, !findNode(layout(), "explorer")?.hidden, { icon: "mods/workspace-chrome/panel-left.svg", tip: "Show or hide the file explorer (Ctrl+B)" })
         : this.button(t, "review-explorer", this.narrow ? null : "Files", cx => { this.toggleExplorer(); cx.notify(); }, true, this.showExplorer, { icon: "mods/workspace-chrome/panel-left.svg", tip: "Show or hide the file explorer (Ctrl+B)" }))
@@ -1429,10 +1420,10 @@ export default class ReviewFile extends View {
         .when(Boolean(path), e => e.child(this.fileGlyph(path, 15, tab?.lang)))
         .child(div().text_color(t.dim).truncate().child(parts.length ? parts.join(" / ") + " / " : ""))
         .child(div().font_semibold().flex_none().child(name || "Open a file"))
-        .when(Boolean(status), e => e.child(div().flex_none().px(6).h(18).rounded(5).flex().items_center().text_size(10.5).font_semibold()
+        .when(Boolean(status), e => e.child(div().flex_none().px(7).h(20).rounded(7).flex().items_center().text_size(11.5).font_semibold()
           .bg(t[MARK[status]] + "22").text_color(t[MARK[status]]).child(MARK_WORD[status])))
-        .when(Boolean(tab?.dirty), e => e.child(div().flex_none().px(6).h(18).rounded(5).flex().items_center().text_size(10.5).font_semibold().bg(t.raised).text_color(t.foreground).child("Unsaved")))
-        .when(Boolean(tab?.readonly), e => e.child(div().flex_none().px(6).h(18).rounded(5).flex().items_center().text_size(10.5).bg(t.raised).text_color(t.dim).child("Read-only"))))
+        .when(Boolean(tab?.dirty), e => e.child(div().flex_none().px(7).h(20).rounded(7).flex().items_center().text_size(11.5).font_semibold().bg(t.raised).text_color(t.foreground).child("Unsaved")))
+        .when(Boolean(tab?.readonly), e => e.child(div().flex_none().px(7).h(20).rounded(7).flex().items_center().text_size(11.5).bg(t.raised).text_color(t.dim).child("Read-only"))))
       .when(Boolean(tab), e => e.child(this.segments(t, [
         ["rf-mode-review", "Review", ICON("diff"), "See the changes inline (Ctrl+E)", mode === "review", cx => this.setMode("review", cx)],
         ...(feature("code_edit") || mode === "edit" ? [["rf-mode-edit", "Edit", ICON("pencil"), tab?.rev ? "A commit's change can only be reviewed" : "Edit the file (Ctrl+E)", mode === "edit", cx => this.setMode("edit", cx), !tab?.rev]] : []),
@@ -1445,7 +1436,6 @@ export default class ReviewFile extends View {
         .child(this.button(t, "review-compact", this.narrow ? null : this.compact ? "Full file" : "Changes only", cx => this.toggleCompact(cx), hasChanges, false, { icon: this.compact ? "mods/workspace-chrome/file-text.svg" : "mods/review-file/list.svg", tip: this.compact ? "Show the whole file (C)" : "Show only the changed parts (C)" })))
       .when(Boolean(tab) && mode === "edit" && !tab?.readonly, e => e
         .child(this.button(t, "rf-save", this.narrow ? null : "Save", cx => this.save(cx), Boolean(tab?.dirty), false, { icon: ICON("save"), tip: "Save (Ctrl+S)", accent: Boolean(tab?.dirty) })))
-      .child(div().w(1).h(20).flex_none().bg(t.border))
       .child(this.modes(t))
       .when(!this.on, e => e.child(this.button(t, "review-code", null, cx => this.openInCode(cx), Boolean(this.root), false, { icon: "mods/review-file/external.svg", tip: "Open in VS Code at this line" })));
   }
@@ -1453,10 +1443,9 @@ export default class ReviewFile extends View {
   // The banner under the toolbar: a conflict to resolve, an error, a note or a passing message.
   banner(t) {
     const tab = this.current, conflict = tab?.conflict;
-    const link = (id, label, action) => div().id(id).px(8).h(22).flex().items_center().rounded(5).border_1().border_color(t.border).text_color(t.foreground)
-      .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { action(cx); cx.notify(); }).child(label);
-    const bar = (color, text) => h_flex().px(14).py(6).gap(10).flex_none().items_center().text_size(11.5).border_b(1).border_color(t.border).bg(color + "14")
-      .child(div().w(3).h(16).flex_none().rounded(2).bg(color)).child(div().flex_1().min_w(0).text_color(t.foreground).child(text));
+    const link = (id, label, action) => outline(t, id, label, action, { height: 30 });
+    const bar = (color, text) => arrive(h_flex().id("rf-banner").mx(9).mb(9).px(13).py(8).gap(10).flex_none().items_center().text_size(12.5).rounded(CONTROL).bg(color + "1f"), 0, -6)
+      .child(div().size(8).flex_none().rounded(4).bg(color)).child(div().flex_1().min_w(0).text_color(t.foreground).child(text));
     if (conflict === "disk") return bar(t.blocked, `${baseName(tab.path)} changed on disk while you were editing it.`)
       .child(link("rf-take-disk", "Load theirs", cx => this.reloadFromDisk(tab, cx))).child(link("rf-keep-mine", "Keep mine", cx => this.keepMine(tab, cx)));
     if (conflict === "save") return bar(t.ansi1, this.toast ?? "This file changed on disk, so it wasn't saved.")
@@ -1472,7 +1461,7 @@ export default class ReviewFile extends View {
 
   statusBar(t) {
     const tab = this.current, mode = this.mode;
-    const item = (id, label, tip, action, color) => div().id(id).h_full().px(8).flex().items_center().gap(5).flex_none().text_color(color ?? t.muted)
+    const item = (id, label, tip, action, color) => div().id(id).h(24).px(8).rounded(7).flex().items_center().gap(5).flex_none().text_color(color ?? t.muted)
       .when(Boolean(tip), e => e.tooltip(tip)).when(Boolean(action), e => e.cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { action(cx); cx.notify(); }))
       .child(label);
     const size = this.fontSize(), base = settings().font_size || 13, percent = Math.round(size / base * 100);
@@ -1480,9 +1469,9 @@ export default class ReviewFile extends View {
     const roomy = (this.width ?? 1000) >= 760;
     const left = h_flex().flex_1().h_full().items_center().min_w(0).overflow_hidden();
     if (tab) {
-      left.child(h_flex().h(18).px(7).mx(6).flex_none().rounded(5).items_center().gap(5).text_size(10.5).font_semibold()
+      left.child(h_flex().h(22).px(8).ml(4).mr(4).flex_none().rounded(7).items_center().gap(5).text_size(11.5).font_semibold()
         .bg((mode === "edit" ? t.accent : t.ansi4) + "26").text_color(mode === "edit" ? t.accent : t.ansi4)
-        .child(svg(ICON(mode === "edit" ? "pencil" : "diff")).size(11)).child(mode === "edit" ? "EDIT" : "REVIEW"));
+        .child(svg(ICON(mode === "edit" ? "pencil" : "diff")).size(11)).child(mode === "edit" ? "Editing" : "Reviewing"));
       if (mode === "edit") left.child(item("rf-pos", tab.cursor ? `Ln ${tab.cursor.line}, Col ${tab.cursor.col}${tab.selected ? ` (${tab.selected} selected)` : ""}` : "Ln 1, Col 1", "Go to line (Ctrl+G)", cx => this.openPalette("line", cx)));
       else left.child(item("rf-change", this.hunks.length ? `Change ${this.at >= 0 ? this.at + 1 : "–"} of ${this.hunks.length}` : "No changes", "Next change (N or F7)", cx => this.step(1, cx)));
       if (lines && roomy) left.child(item("rf-lines", `${lines.toLocaleString()} lines`, null, null, t.dim));
@@ -1499,30 +1488,36 @@ export default class ReviewFile extends View {
       right.child(item("rf-lang", h_flex().gap(6).items_center().child(this.fileGlyph(tab.path, 12, tab.lang)).child(tab.lang?.name ?? "Plain Text"),
           `${tab.langForced ? "Chosen" : "Detected"}: ${tab.lang?.name ?? "Plain Text"}. Click to pick another.`, cx => this.openPalette("lang", cx)));
     }
-    right.child(div().w(1).h(14).mx(4).bg(t.border))
+    right.child(div().w(6))
       .when(roomy, e => e.child(item("rf-zoom-out", svg(ICON("zoom-out")).size(13), "Smaller code (Ctrl+wheel down)", cx => this.setZoom(this.zoom - 1, cx))))
       .child(item("rf-zoom", `${percent}%`, "Code size: Ctrl+wheel over the code zooms. Click to reset.", cx => this.setZoom(0, cx), this.zoom ? t.foreground : t.muted))
       .when(roomy, e => e.child(item("rf-zoom-in", svg(ICON("zoom-in")).size(13), "Bigger code (Ctrl+wheel up)", cx => this.setZoom(this.zoom + 1, cx)))
         .child(item("rf-keys-status", svg(ICON("keyboard")).size(13), "Keyboard shortcuts (F1)", () => { this.showKeys = !this.showKeys; })));
-    return h_flex().w_full().min_w(0).h(26).flex_none().justify_between().items_center().text_size(11).bg(t.chrome ?? t.background).border_t(1).border_color(t.border)
+    return h_flex().w_full().min_w(0).h(34).px(5).flex_none().justify_between().items_center().text_size(12)
       .child(left).child(right);
+  }
+
+  // Where the code will be, while it's read.
+  bones(t) {
+    return v_flex().w(420).gap(11).py(6).children([210, 320, 260, 130, 380, 300, 180, 240].map((w, i) => h_flex().gap(16)
+      .child(bone(t, `code-n${i}`, 16, 9, i)).child(bone(t, `code-l${i}`, w, 9, i))));
   }
 
   // Nothing open: what to do next.
   welcome(t) {
     const shown = this.changes.slice(0, 6);
-    const key = (k) => div().px(6).h(20).flex().items_center().rounded(5).border_1().border_color(t.border).bg(t.raised).text_size(11).text_color(t.foreground).child(k);
+    const key = (k) => div().px(6).h(22).flex().items_center().rounded(7).bg(t.raised).text_size(11.5).text_color(t.foreground).child(k);
     return v_flex().size_full().items_center().justify_center().gap(16).p(24).text_color(t.foreground)
       .child(div().size(56).rounded(16).bg(t.raised).flex().items_center().justify_center().child(svg(ICON("files")).size(26).text_color(t.muted)))
       .child(v_flex().items_center().gap(4)
-        .child(div().text_size(16).font_semibold().child(this.root ? "No file open" : this.loading ? "Loading…" : "No folder yet"))
-        .child(div().text_size(12.5).text_color(t.dim).child(this.root ? "Pick a file in the explorer, or search for one." : "Open this from a terminal in a project folder.")))
+        .child(heading(t, this.root ? "No file open" : this.loading ? "Loading…" : "No folder yet", 20))
+        .child(div().text_size(13).text_color(t.muted).child(this.root ? "Pick a file in the explorer, or search for one." : "Open this from a terminal in a project folder.")))
       .when(Boolean(this.root), e => e.child(h_flex().gap(8)
         .child(this.button(t, "rf-welcome-open", "Quick open", cx => this.openPalette("files", cx), true, false, { icon: ICON("search"), tip: "Ctrl+P", accent: true }))
         .child(this.button(t, "rf-welcome-files", "Show files", cx => { this.toggleExplorer(); cx.notify(); }, true, false, { icon: "mods/workspace-chrome/panel-left.svg" }))))
-      .when(shown.length > 0, e => e.child(v_flex().w(360).max_w_full().gap(2).p(6).rounded(10).border_1().border_color(t.border).bg(t.chrome ?? t.background)
-        .child(div().px(8).py(4).text_size(10.5).font_semibold().text_color(t.muted).child(`CHANGED FILES (${this.changes.length})`))
-        .children(shown.map(c => h_flex().id(`rf-welcome-${c.path}`).h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+      .when(shown.length > 0, e => e.child(v_flex().w(380).max_w_full().gap(2).p(8).rounded(CARD).bg(t.canvas ?? t.raised)
+        .child(h_flex().px(8).pt(4).pb(6).gap(7).items_center().text_size(13).font_semibold().text_color(t.muted).child("Changed files").child(count(t, this.changes.length)))
+        .children(shown.map(c => h_flex().id(`rf-welcome-${c.path}`).h(32).px(8).gap(9).items_center().rounded(9).cursor_pointer().hover(s => s.bg(t.hover))
           .on_click((_e, cx) => this.openPath(c.path, cx, { mode: "review", pin: true }))
           .child(this.fileGlyph(c.path)).child(div().flex_1().min_w(0).truncate().text_size(12.5).child(c.path))
           .child(div().text_size(10.5).font_semibold().text_color(t[MARK[c.status]]).child(c.status))))))
@@ -1539,7 +1534,7 @@ export default class ReviewFile extends View {
     const icon = { files: ICON("search"), line: ICON("goto"), find: ICON("search"), lang: ICON("code") }[p.kind];
     const rows = p.items.map((it, i) => {
       const on = i === p.at;
-      const row = h_flex().id(`rf-pal-${i}`).h(30).px(10).gap(9).items_center().rounded(6).cursor_pointer().when(on, e => e.bg(t.selected)).hover(s => s.bg(t.hover))
+      const row = h_flex().id(`rf-pal-${i}`).h(36).px(12).gap(10).items_center().rounded(CONTROL).cursor_pointer().when(on, e => e.bg(t.selected)).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { p.at = i; this.choosePalette(false, cx); });
       if (it.path) {
         const slash = it.path.lastIndexOf("/");
@@ -1554,32 +1549,30 @@ export default class ReviewFile extends View {
     const hint = p.kind === "find" ? `${this.find?.hits?.length ?? 0} found · Enter: next · Shift+Enter: previous · Esc: close`
       : p.kind === "line" ? "Enter: go · Esc: close" : "↑ ↓ to choose · Enter: open · Esc: close";
     return div().absolute().top(10).left(0).right(0).flex().justify_center().px(16)
-      .child(v_flex().id("rf-palette").w_full().max_w(580).rounded(10).border_1().border_color(t.border).bg(t.raised ?? t.background).shadow_lg().overflow_hidden()
+      .child(v_flex().id("rf-palette").w_full().max_w(600).rounded(18).border_1().border_color(t.border).bg(t.popover).shadow_lg().overflow_hidden().enter("opacity", { duration: 140 })
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(h_flex().h(40).px(12).gap(9).items_center().border_b(1).border_color(t.border)
-          .child(svg(icon).size(15).flex_none().text_color(t.muted))
-          .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(title))
-          .child(Input.new(p.input).flex_1().h_full().text_size(13).text_color(t.foreground)))
-        .when(rows.length > 0, e => e.child(v_flex().p(4).gap(1).children(rows)))
-        .when(p.kind === "files" && !rows.length, e => e.child(div().px(14).py(10).text_size(12).text_color(t.dim).child("No file by that name")))
-        .child(div().px(12).py(6).text_size(10.5).text_color(t.dim).border_t(1).border_color(t.border).child(hint)));
+        .child(v_flex().px(12).pt(14).pb(8).gap(10)
+          .child(div().px(4).child(heading(t, title, 17)))
+          .child(well(t, "rf-pal-input", p.input, { icon, focused: true })))
+        .when(rows.length > 0, e => e.child(v_flex().px(8).pb(4).gap(1).children(rows)))
+        .when(p.kind === "files" && !rows.length, e => e.child(div().px(16).py(10).text_size(13).text_color(t.muted).child("No file by that name")))
+        .child(div().px(16).pt(4).pb(12).text_size(11.5).text_color(t.dim).child(hint)));
   }
 
   keysView(t) {
-    const key = (k) => div().px(6).h(20).flex().flex_none().items_center().rounded(5).border_1().border_color(t.border).bg(t.background).text_size(11).text_color(t.foreground).child(k);
+    const key = (k) => div().px(6).h(22).flex().flex_none().items_center().rounded(7).bg(t.background).text_size(11.5).text_color(t.foreground).child(k);
     return div().absolute().inset_0().flex().items_center().justify_center().bg("#00000066").p(16)
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.showKeys = false; cx.notify(); })
-      .child(v_flex().id("rf-keys-sheet").w(620).max_w_full().max_h_full().rounded(12).border_1().border_color(t.border).bg(t.raised ?? t.background).shadow_lg().overflow_hidden()
+      .child(v_flex().id("rf-keys-sheet").w(640).max_w_full().max_h_full().rounded(18).border_1().border_color(t.border).bg(t.popover).shadow_lg().enter("opacity", { duration: 140 }).overflow_hidden()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(h_flex().h(44).px(16).gap(10).items_center().border_b(1).border_color(t.border)
-          .child(svg(ICON("keyboard")).size(16).text_color(t.muted)).child(div().flex_1().text_size(14).font_semibold().child("Code view shortcuts"))
-          .child(div().id("rf-keys-close").size(26).flex().items_center().justify_center().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { this.showKeys = false; cx.notify(); }).child(svg(ICON("close")).size(12))))
-        .child(h_flex().id("rf-keys-body").flex_wrap().items_start().p(16).gap(18).overflow_y_scroll()
+        .child(h_flex().pl(20).pr(12).pt(14).pb(2).gap(10).items_center()
+          .child(div().flex_1().child(heading(t, "Code view shortcuts")))
+          .child(iconButton(t, "rf-keys-close", ICON("close"), "Close (Esc)", () => { this.showKeys = false; }, { glyph: 13 })))
+        .child(h_flex().id("rf-keys-body").flex_wrap().items_start().p(20).gap(22).overflow_y_scroll()
           .children(SHORTCUTS.map(([group, list]) => v_flex().w(270).gap(6)
-            .child(div().text_size(10.5).font_semibold().text_color(t.muted).child(group.toUpperCase()))
+            .child(div().text_size(13).font_semibold().text_color(t.muted).child(group))
             .children(list.map(([k, what]) => h_flex().gap(10).items_center().justify_between()
-              .child(div().text_size(12).text_color(t.foreground).child(what)).child(key(k))))))));
+              .child(div().text_size(13).text_color(t.foreground).child(what)).child(key(k))))))));
   }
 
   // Keys while the code view has the keyboard. Key bindings (keys.json) come first, so the
@@ -1633,7 +1626,7 @@ export default class ReviewFile extends View {
       : mode === "edit"
         ? (tab.editor
           ? div().size_full().min_w(0).overflow_hidden().child(Editor.new(tab.editor).font_family(s.font_family ?? "JetBrains Mono").text_size(size).size_full())
-          : div().size_full().flex().items_center().justify_center().text_color(t.dim).text_size(12.5).child(tab.loading ? "Opening…" : tab.note ?? ""))
+          : div().size_full().flex().items_center().justify_center().text_color(t.dim).text_size(12.5).child(tab.loading ? this.bones(t) : tab.note ?? ""))
         : div().size_full().relative().font_family(s.font_family ?? "JetBrains Mono").text_size(size)
           .child(div().id("review-x").size_full().overflow_x_scrollbar()
             .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 60)).h_full()
@@ -1641,8 +1634,8 @@ export default class ReviewFile extends View {
                 (range) => this.view.slice(range.start, range.end).map((r, j) => this.row(r, t, size, range.start + j, colors))).track_scroll(this.scroll).size_full())))
           .child(Scrollbar.vertical("review-rows").viewport_from_layout().absolute().inset_0())
           .child(div().absolute().top(0).bottom(0).right(12).w(6).children(this.ruler(t)))
-          .when(!this.view.length, e => e.child(div().absolute().top(10).px(16).text_color(t.dim).text_size(12.5).child(this.loading ? "Loading…" : "")));
-    return v_flex().id("review-file").size_full().min_h(0).min_w(0).overflow_hidden().when(Boolean(this.part), e => e.rounded(10).overflow_hidden().border_1().border_color(t.border))
+          .when(!this.view.length, e => e.child(div().absolute().top(10).px(16).text_color(t.dim).text_size(12.5).child(this.loading ? this.bones(t) : "")));
+    return v_flex().id("review-file").size_full().min_h(0).min_w(0).overflow_hidden().when(Boolean(this.part), e => e.rounded(CARD).overflow_hidden())
       .bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_size_change((size, cx) => {
         const width = size.width / (settings().zoom || 1);
