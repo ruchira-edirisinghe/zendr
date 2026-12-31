@@ -64,7 +64,7 @@ export default class Pane extends View {
       .text_size(13)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
-      .when(Boolean(ring), (el) => el.child(div().id(`pane-ring-${pane}`).absolute().inset_0().bg(t[ring] + "24").enter("opacity", 240)))
+      .when(Boolean(ring), (el) => el.child(div().id(`pane-ring-${pane}`).absolute().inset_0().bg(t[ring] + "12").enter("opacity", 240)))
       .when(Boolean(tint), (el) => el.child(div().size(9).flex_none().rounded(3).bg(tint)))
       .child(pic(t, p.program, 15))
       .child(div().flex_none().truncate().max_w(280).font_semibold().text_color(p.focused ? t.foreground : t.muted).child(name))
