@@ -1,6 +1,7 @@
 //! A pseudo console has no foreground process group. What stands in for one:
-//! the newest live program a known shell root started itself. A directly
-//! launched program keeps its place when it starts tools or helper processes.
+//! the newest live program a known shell root started itself, and when that is
+//! a shell too (cmd run from PowerShell, a batch file), the newest it started.
+//! A program that isn't a shell keeps its place when it starts tools or helpers.
 
 use std::mem::{size_of, zeroed};
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -23,8 +24,9 @@ pub(super) fn in_front(job: HANDLE, root: u32) -> u32 {
     newest_child(root, &unsafe { job_processes(job) }).unwrap_or(root)
 }
 
-/// A known shell root's newest child, console hosts aside (Windows starts
-/// them for console programs; they are never what a person is using).
+/// A known shell root's newest child, on down through the shells below it,
+/// console hosts aside (Windows starts them for console programs; they are
+/// never what a person is using).
 fn newest_child(root: u32, procs: &[Proc]) -> Option<u32> {
     let shell = |name: &str| {
         let name = name.to_ascii_lowercase();
@@ -47,15 +49,21 @@ fn newest_child(root: u32, procs: &[Proc]) -> Option<u32> {
                 | "ion"
         )
     };
-    if !procs.iter().any(|p| p.pid == root && shell(&p.name)) {
-        return None;
-    }
     let host = |name: &str| ["conhost.exe", "OpenConsole.exe"].iter().any(|h| name.eq_ignore_ascii_case(h));
-    procs
-        .iter()
-        .filter(|p| p.parent == root && p.pid != root && !host(&p.name))
-        .max_by_key(|p| p.started)
-        .map(|p| p.pid)
+    let mut front = procs.iter().find(|p| p.pid == root)?;
+    // A child is never older than its parent; one that is, is another program's
+    // whose pid was used again. Never more steps than there are processes.
+    for _ in 0..procs.len() {
+        let child = procs
+            .iter()
+            .filter(|p| p.parent == front.pid && p.pid != front.pid && p.started >= front.started && !host(&p.name))
+            .max_by_key(|p| p.started);
+        match child {
+            Some(child) if shell(&front.name) => front = child,
+            _ => break,
+        }
+    }
+    (front.pid != root).then_some(front.pid)
 }
 
 /// The job's live processes: a few per terminal, so read one by one (a
@@ -131,6 +139,19 @@ mod tests {
             p(14, 12, 5, "node.exe"), // the agent's own helper
         ];
         assert_eq!(newest_child(10, &procs), Some(12));
+    }
+
+    #[test]
+    fn a_shell_in_a_shell_gives_way_to_what_it_runs() {
+        let p = |pid, parent, name: &str| Proc { pid, parent, started: pid as u64, name: name.into() };
+        let mut procs = vec![p(10, 1, "powershell.exe"), p(11, 10, "cmd.exe"), p(12, 11, "conhost.exe")];
+        assert_eq!(newest_child(10, &procs), Some(11), "the inner shell, at its prompt");
+        procs.push(p(13, 11, "PING.EXE"));
+        assert_eq!(newest_child(10, &procs), Some(13));
+        procs.push(p(14, 13, "cmd.exe")); // a program's own helper
+        assert_eq!(newest_child(10, &procs), Some(13));
+        // Older than its "parent": that pid was used before.
+        assert_eq!(newest_child(20, &[p(20, 1, "cmd.exe"), p(5, 20, "ping.exe")]), None);
     }
 
     #[test]
