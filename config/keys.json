@@ -6,6 +6,8 @@
     "ctrl-shift-r": "review-tabs.command-search",
     "ctrl-shift-space": "review-tabs.ask-ai",
     "ctrl-shift-j": "review-tabs.launch",
+    "ctrl-shift-m": "review-tabs.queue",
+    "ctrl-shift-alt-t": "review-tabs.tasks",
     "alt-space": "review-tabs.search",
     "ctrl-f": "review-tabs.code-search",
     "ctrl-shift-h": "review-tabs.overview",

@@ -7,7 +7,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, layout, shared, focused } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, layout, shared, focused, agents } from "herdr";
 import { find as findNode } from "./ui.js";
 
 // A tab's session: its agent's terminal, else its first.
@@ -81,6 +81,8 @@ function items(p, git) {
       return [
         ...(on("overview") ? [["Overview", "review-tabs.overview", {}]] : []),
         ...(on("command_search") ? [["Command history", "review-tabs.command-search", {}]] : []),
+        ...(on("tasks") ? [["Run a task", "review-tabs.tasks", {}]] : []),
+        ...(on("queue") && agents().length ? [["Queue a message", "review-tabs.queue", {}]] : []),
         ...(on("ai_command") ? [["Ask AI for a command", "review-tabs.ask-ai", {}]] : []),
         ...(on("launch_configs") ? [["Saved setups", "review-tabs.launch", {}]] : []),
         ...(on("arrange") ? [["Arrange the window", "layout.arrange", {}]] : []),
@@ -130,7 +132,7 @@ function items(p, git) {
 
 function menuIcon(command, args) {
   if (command === "layout.show" || command === "layout.hide") return `mods/workspace-chrome/${command === "layout.hide" ? "minus" : (VIEWS.find(([id]) => id === args?.id)?.[2] ?? "square")}.svg`;
-  const own = { "review-tabs.overview": "layers", "review-tabs.command-search": "clock", "review-tabs.ask-ai": "smile", "review-tabs.launch": "archive", "layout.arrange": "panel-left", "review-tabs.grab": "square-pen", "review-tabs.save-output": "file-text", "tab.broadcast": "server", "terminal.read_only": "pin", "app.settings": "settings", "app.help": "terminal" }[command];
+  const own = { "review-tabs.overview": "layers", "review-tabs.command-search": "clock", "review-tabs.ask-ai": "smile", "review-tabs.tasks": "circle-check", "review-tabs.queue": "layers", "review-tabs.launch": "archive", "layout.arrange": "panel-left", "review-tabs.grab": "square-pen", "review-tabs.save-output": "file-text", "tab.broadcast": "server", "terminal.read_only": "pin", "app.settings": "settings", "app.help": "terminal" }[command];
   if (own) return `mods/workspace-chrome/${own}.svg`;
   if (command === "color") return "mods/session-color/palette.svg";
   if (command === "icon") return "mods/space-icon/smile.svg";

@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Queue",
+  "palette": [
+    { "title": "Queue a message for an agent", "command": "review-tabs.queue", "args": {}, "words": "queue later schedule send follow up prompt saved prompts next agent busy" }
+  ]
+}

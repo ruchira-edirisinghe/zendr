@@ -8,6 +8,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, hc, notify, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, nextCommand, appHome, home, readTextFile, writeTextFile, focused } from "herdr";
 import { Keeper, startCoordinator } from "./coordinator.js";
+import { Queue } from "./queue.js";
 import { ink, CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
 
 // A session's own colour (mods/session-color), by terminal address.
@@ -57,7 +58,7 @@ function openSearch(mode) {
 
 // Command search and Ask AI (mods/commands), for the focused terminal.
 function openCommands(mode) {
-  if (!feature(mode === "ai" ? "ai_command" : "command_search")) return;
+  if (!feature({ ai: "ai_command", tasks: "tasks" }[mode] ?? "command_search")) return;
   const f = focused(), pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
   const tab = spaces().flatMap(s => s.tabs).find(c => c.id === f?.tab);
   const name = pane?.program?.name ?? "";
@@ -73,6 +74,11 @@ function toggleOverview(view) {
   const open = shared("overview.open");
   if (open?.id) { closeOverlay(open.id); setShared("overview.open", null); return; }
   openOverlay({ mod: "overview", kind: "window", frame: "none", at: { x: 0, y: 0 }, width: 1, height: 1, props: { view } });
+}
+
+// Messages that wait for a busy agent (mods/queue), at the focused one.
+function openQueue() {
+  if (feature("queue")) openOverlay({ mod: "queue", kind: "dialog", width: 780, height: 600, props: { terminal: focused()?.terminal ?? null } });
 }
 
 // The focused terminal's links, paths and ids (mods/grab).
@@ -130,8 +136,9 @@ export default class Tabs extends View {
     this.statuses = null;
     setShared("overview.open", null); // one left open when the app last closed
     this.running = new Map(); // terminal -> { name, at }: a command in front of its shell
-    cx.timer.every(500, () => { this.record(); this.commands(); this.bridge(); this.keeper.tick(); });
+    cx.timer.every(500, () => { this.record(); this.commands(); this.bridge(); this.keeper.tick(); this.queue.tick(); });
     this.keeper = new Keeper();
+    this.queue = new Queue();
     this.loadPrefs(cx);
     cx.timer.every(1500, cx => this.loadPrefs(cx));
     this.titles = {}; // terminal -> the bridge title last given to its tab
@@ -152,6 +159,8 @@ export default class Tabs extends View {
         else if (command === "color") pickFocusedColor();
         else if (command === "command-search") openCommands("history");
         else if (command === "ask-ai") openCommands("ai");
+        else if (command === "tasks") openCommands("tasks");
+        else if (command === "queue") openQueue();
         else if (command === "search" || command === "code-search") openSearch(command === "code-search" ? "code" : "all");
         else if (command === "launch") { if (feature("launch_configs")) openOverlay({ mod: "launch", kind: "dialog", width: 560, height: 520 }); }
         cx.notify();
