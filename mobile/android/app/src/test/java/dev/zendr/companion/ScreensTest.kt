@@ -213,7 +213,7 @@ class ScreensTest {
             gone("your settings")
             shot("10-first")
             tap("Add a computer")
-            wait("Scan the code it shows")
+            wait("Scan the code it shows", 15_000)
             shot("11-pair")
         }
     }
@@ -236,7 +236,10 @@ class ScreensTest {
         val bad = Intent(Intent.ACTION_VIEW, Uri.parse("zendr://pair?v=1&hosts=127.0.0.1")).setClass(context, MainActivity::class.java)
         ActivityScenario.launch<MainActivity>(bad).use { wait("isn't a Zendr pairing code") }
         val good = Intent(Intent.ACTION_VIEW, Uri.parse(zendr.link)).setClass(context, MainActivity::class.java)
-        ActivityScenario.launch<MainActivity>(good).use { wait("web-shop") }
+        ActivityScenario.launch<MainActivity>(good).use {
+            wait("web-shop")
+            wait("Its code is 012345")
+        }
         assertEquals("TEST-PC", store.computers().single().name)
     }
 

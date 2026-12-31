@@ -26,6 +26,9 @@ data class Computer(
     val lastHost: String? = null,
     val node: String? = null,
 ) {
+    /** The six letters its Settings → Phone shows under the code (src/remote.rs `short_code`). */
+    val code: String get() = token.take(6).uppercase()
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("hosts", JSONArray(hosts)).put("port", port)
         .put("token", token).put("lastHost", lastHost).put("node", node)

@@ -117,7 +117,7 @@ fun SettingsPlace(store: Store, onAbout: () -> Unit, onPair: () -> Unit, onCompu
             Card {
                 for (c in computers) {
                     val (word, color) = connection(Desks.of(c.id))
-                    SettingRow(c.name, word + if (c.node != null) " · from any network" else " · only on its own network", Glyphs.Laptop, color) {
+                    SettingRow(c.name, "$word, code ${c.code}" + if (c.node != null) ". From any network." else ". Only on its own network.", Glyphs.Laptop, color) {
                         IconAction(Glyphs.Trash, "Forget ${c.name}", t.dim) { forget = c }
                     }
                     Line()

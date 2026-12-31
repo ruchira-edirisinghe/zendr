@@ -40,6 +40,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +78,7 @@ fun current(store: Store): Computer? = store.computers().let { all -> all.firstO
 @Composable
 fun Shell(
     store: Store, place: Place, onPlace: (Place) -> Unit, onOpen: (Screen) -> Unit, onPair: () -> Unit, onUpdate: () -> Unit, onLock: () -> Unit,
+    said: String? = null, onSaid: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -84,6 +86,7 @@ fun Shell(
     var switching by remember { mutableStateOf(false) }
     val look = Desks.of(computer?.id)
     val doer = remember(computer) { Doer(scope, snack, store, computer) }
+    LaunchedEffect(said) { if (said != null) { doer.say(said); onSaid() } }
     fun open(s: Session) { computer?.let { onOpen(Screen.Terminal(it.id, s.terminal, s.title, s.app, s.status)) } }
     fun pick(c: Computer?) { store.current = c?.id; computer = c ?: current(store) }
 
@@ -227,7 +230,7 @@ fun summarize(desk: Desk): String {
 /** Asked for with the phone's own lock before anything shows. */
 @Composable
 fun LockScreen(onAsk: () -> Unit) {
-    androidx.compose.runtime.LaunchedEffect(Unit) { onAsk() }
+    LaunchedEffect(Unit) { onAsk() }
     Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         ZendrLogo(104.dp)
         Spacer(Modifier.height(22.dp))

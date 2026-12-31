@@ -88,7 +88,7 @@ fun PairScreen(store: Store, link: String?, onDone: (Computer?) -> Unit) {
             Card {
                 Way(1, "On the computer, open Zendr, then Settings → Phone, and turn it on.")
                 Line(58.dp)
-                Way(2, "Scan the code it shows.")
+                Way(2, "Scan the code it shows. The six letters beside it show here too once it's added.")
                 Line(58.dp)
                 Way(3, "That's all. It works from any Wi-Fi or mobile data, with no VPN and no account.")
             }

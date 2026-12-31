@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private val stack = mutableStateListOf<Screen>(Screen.Main)
     private var place by mutableStateOf(Place.Sessions)
     private var pendingLink by mutableStateOf<String?>(null)
+    // Said once the sessions are there: a computer was just added.
+    private var added by mutableStateOf<String?>(null)
     private var pendingUpdate by mutableStateOf(false)
     private var starting by mutableStateOf(true)
     private var locked by mutableStateOf(false)
@@ -163,10 +165,11 @@ class MainActivity : ComponentActivity() {
                     Screen.Main -> Shell(
                         store, place, onPlace = { place = it }, onOpen = ::open, onPair = { open(Screen.Pair) },
                         onUpdate = { Updates.latest?.let { r -> Updates.offer = r } ?: run { pendingUpdate = true } }, onLock = ::shield,
+                        said = added, onSaid = { added = null },
                     )
                     Screen.Pair -> PairScreen(store, pendingLink) { c ->
                         pendingLink = null
-                        if (c != null) { store.current = c.id; place = Place.Sessions; Desks.refresh(store) }
+                        if (c != null) { added = "${c.name} is added. Its code is ${c.code}, as on its own screen."; store.current = c.id; place = Place.Sessions; Desks.refresh(store) }
                         while (stack.size > 1) back()
                     }
                     Screen.About -> AboutScreen(store, onBack = ::back)
