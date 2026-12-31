@@ -23,7 +23,15 @@ function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
-const rowHeight = ({ tree }, meta) => (tree ? 34 : 40) + (meta ? 17 : 0);
+const rowHeight = ({ tree }, meta) => (tree ? 40 : 48) + (meta ? 18 : 0);
+// The branches from a space's title to its sessions: where the line runs (under the middle of
+// the space's mark), how far in the sessions sit, and where a branch meets its card.
+const TREE = { x: 22, in: 38, gap: 7, turn: 26 };
+// A colour laid over another, opaque: lines that cross stay one tone.
+function mix(over, under, part) {
+  const n = (h) => [1, 3, 5].map((i) => parseInt(String(h).slice(i, i + 2), 16)), a = n(over), b = n(under);
+  return "#" + a.map((v, i) => Math.round(v * part + b[i] * (1 - part)).toString(16).padStart(2, "0")).join("");
+}
 // Listening TCP ports under each root process (its whole process tree), as JSON {pid: [port]}.
 const PORTS_PS = (roots) => `$kids=@{};foreach($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId){$kids[[int]$p.ParentProcessId]+=@([int]$p.ProcessId)};$listen=@{};foreach($l in (netstat -ano -p TCP)+(netstat -ano -p TCPv6)){if($l -match '^\\s*TCP\\s+\\S+:(\\d+)\\s+\\S+\\s+LISTENING\\s+(\\d+)'){$listen[[int]$Matches[2]]+=@([int]$Matches[1])}};$out=@{};foreach($r in @(${roots.join(",")})){$ports=@();$todo=New-Object System.Collections.Generic.Queue[int];$todo.Enqueue($r);$seen=@{};while($todo.Count){$x=$todo.Dequeue();if($seen.ContainsKey($x)){continue};$seen[$x]=1;if($listen.ContainsKey($x)){$ports+=$listen[$x]};if($kids.ContainsKey($x)){foreach($k in $kids[$x]){$todo.Enqueue($k)}}};$out["$r"]=@($ports|Where-Object{$_}|Sort-Object -Unique)};$out|ConvertTo-Json -Compress`;
 const RAIL_CELL = 40;
@@ -314,6 +322,7 @@ export default class Spaces extends View {
     const folder = (lead?.cwd || w.folder || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
     const said = summary ?? (agent ? prog?.name : [prog?.name && prog.name !== name ? prog.name : null, folder].filter(Boolean).join(" · "));
     const away = this.view === "agents" ? w.name : null;
+    const busy = status === "working" || status === "blocked" || status === "done";
     const replies = status === "blocked" && address ? (shared("agents.answers") ?? {})[address] ?? [] : [];
     const place = on && !dense ? where(w, panes()) : null, g = place ? this.git[place] : null, stat = place ? this.stats[place] : null;
     const ports = on && !dense && feature("space_details") ? this.ports[w.id] ?? [] : [];
@@ -345,14 +354,16 @@ export default class Spaces extends View {
       }))
       .child(h_flex().gap(dense ? 9 : 11).items_center()
         // The session's own colour is its tile's.
-        .child(tile(t, pic(t, prog, dense ? 14 : 18), dense ? 24 : 36, tint ? tint + "40" : on ? t.canvas : t.canvas))
+        .child(tile(t, pic(t, prog, dense ? 14 : 18), dense ? 24 : 34, tint ? tint + "40" : on ? t.canvas : t.canvas))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(h_flex().gap(8).items_center()
             .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(name))
-            .when(status === "working" || status === "blocked" || status === "done", el => el.child(state(t, status, 11.5)))
-            .when(!(status === "working" || status === "blocked" || status === "done") && Boolean(at), el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(since(at)))))
-          .when(!dense, el => el.child(div().truncate().text_size(12).text_color(status === "blocked" ? t.blocked : t.muted)
-            .child([away, said || WORDS[status] || "Terminal"].filter(Boolean).join(" · "))))))
+            .when(dense && busy, el => el.child(state(t, status, 11.5)))
+            .when(!(dense && busy) && Boolean(at), el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(since(at)))))
+          .when(!dense, el => el.child(h_flex().gap(7).items_center().min_w(0)
+            .when(busy, el => el.child(state(t, status, 12)))
+            .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted)
+              .child([away, said || (busy ? "" : WORDS[status] || "Terminal")].filter(Boolean).join(" · ")))))))
       .when(facts.length > 0, el => el.child(v_flex().gap(7).pt(1).children(facts)))
       .when(replies.length > 0, el => el.child(replyChips(t, `answer-${address}`, replies, (id) => { hc(["keys", address, id]).catch(() => {}); })));
   }
@@ -373,9 +384,20 @@ export default class Spaces extends View {
     const whole = this.matches(r.w.name);
     const shown = whole ? rows : rows.filter(x => this.matches(x.multi ? paneName(x.lead) : sessionName(x.tab, x.lead), x.lead?.program?.name, x.lead?.cwd));
     if (this.query && !whole && !shown.length) return null;
-    const group = v_flex().id(`group-${r.w.id}`).flex_none().gap(7).pb(14).child(this.row(r, t));
+    const group = v_flex().id(`group-${r.w.id}`).flex_none().pb(16).child(this.row(r, t));
     if (!shown.length || (!this.query && this.foldedSpaces.has(r.w.id))) return group;
-    return group.children(shown.map((x, i) => this.session(r.w, x.tab, x.lead, x.lead?.terminal ? byPane.get(x.lead.terminal) ?? null : null, t, x.multi, i)));
+    return group.children(shown.map((x, i) => this.branch(r.w, t, i === shown.length - 1, r.w.active && x.tab.active && (!x.multi || Boolean(x.lead?.focused)),
+      this.session(r.w, x.tab, x.lead, x.lead?.terminal ? byPane.get(x.lead.terminal) ?? null : null, t, x.multi, i))));
+  }
+
+  // A session on its space's tree: the line comes down from the space's mark in its colour and
+  // curves into each card; the last one ends it. The one you're in has the full colour.
+  branch(w, t, last, on, card) {
+    const fill = spaceFill(w, t), line = mix(fill, t.canvas, 0.42);
+    return div().relative().flex_none().w_full().pt(TREE.gap).pl(TREE.in)
+      .when(!last, el => el.child(div().absolute().left(TREE.x).top(0).bottom(0).w(2).bg(line)))
+      .child(div().absolute().left(TREE.x).top(0).w(TREE.in - TREE.x).h(TREE.gap + TREE.turn).border_l(2).border_b(2).rounded_bl(10).border_color(on ? fill : line))
+      .child(card);
   }
 
   // Every agent, whatever space it's in: those waiting for you first.
@@ -821,7 +843,7 @@ export default class Spaces extends View {
     const folded = nest && this.foldedSpaces.has(w.id);
     const RANKS = { blocked: 3, done: 2, working: 1 };
     const top = folded ? (w.tabs ?? []).map(c => c.status).reduce((m, s) => ((RANKS[s] ?? 0) > (RANKS[m] ?? 0) ? s : m), null) : null;
-    const chevron = div().id(`space-fold-${w.id}`).flex_none().size(18).flex().items_center().justify_center().rounded(6).text_color(t.dim)
+    const chevron = div().id(`space-fold-${w.id}`).flex_none().size(24).flex().items_center().justify_center().rounded(7).text_color(t.muted)
       .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(folded ? "Show its sessions" : "Hide its sessions")
       // On press, and kept from the row: it neither selects nor starts a drag.
       .on_mouse_down("left", (_e, cx) => {
@@ -830,7 +852,7 @@ export default class Spaces extends View {
         localStorage.setItem("sessions.folded", JSON.stringify([...this.foldedSpaces]));
         cx.notify();
       })
-      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11));
+      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(13));
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
@@ -839,13 +861,14 @@ export default class Spaces extends View {
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .pl(4).pr(6)
+      .pl(10).pr(8).gap(2)
       .h(rowHeight({ tree }, meta))
       .flex_none()
       .justify_center()
-      .rounded(10)
-      .when(on && !nest, (el) => el.bg(t.selected))
-      .hover((s) => s.bg(t.hover))
+      .rounded(CARD)
+      .border_1()
+      .bg(mix(fill, t.raised, on ? 0.16 : 0.07)).border_color(on ? mix(fill, t.raised, 0.45) : t.border)
+      .hover((s) => s.bg(mix(fill, t.raised, 0.2)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -882,14 +905,14 @@ export default class Spaces extends View {
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(26).flex_none().rounded(8).bg(fill).items_center().justify_center().text_size(13).font_bold().text_color("#ffffff").child((shared("space.icons") ?? {})[w.id] ?? spaceAvatar(w.name))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(15).font_semibold().text_color(on ? t.foreground : t.muted).child(w.name))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(15).font_bold().text_color(t.foreground).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t, nest && !folded) : div().flex_1())
           .when(nest && (folded || feature("session_counts")), el => el.child(div().flex_none().min_w(20).h(20).px(6).rounded(10).flex().items_center().justify_center()
-            .bg(folded && top ? t[top] + "26" : t.raised).text_size(10.5).font_semibold().text_color(folded && top ? t[top] : t.muted)
+            .bg(folded && top ? t[top] + "26" : t.canvas).text_size(10.5).font_semibold().text_color(folded && top ? t[top] : t.muted)
             .tooltip(`${this.sessionCount([w])} session${this.sessionCount([w]) === 1 ? "" : "s"}`).child(`${this.sessionCount([w])}`)))
           .when(nest, el => el.child(chevron)),
       )
-      .when(Boolean(meta), el => el.child(meta.pl(tree ? 44 : 35)));
+      .when(Boolean(meta), el => el.child(meta.pl(tree ? 44 : 35).pr(4)));
   }
 
   // The rail: each space's mark, ringed when you're in it, with a dot when something in it needs you.
