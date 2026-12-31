@@ -9,7 +9,7 @@ import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, hc, notify, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, nextCommand, appHome, home, readTextFile, writeTextFile, focused } from "herdr";
 import { Keeper, startCoordinator } from "./coordinator.js";
 import { Queue } from "./queue.js";
-import { ink, CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
+import { shellTitle, ink, CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
 
 // A session's own colour (mods/session-color), by terminal address.
 const ownColor = (address) => (feature("session_colors") && address ? hue((shared("agent.colors") ?? {})[address]) : null);
@@ -127,7 +127,7 @@ function label(tab, lead) {
   const live = clean(lead.title);
   // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
+  const telling = live && live !== lead.terminal && live !== prog && !path && !(lead.program?.agent && shellTitle(live)) && !live.includes("@") && live.toLowerCase() !== lead.program.key;
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 

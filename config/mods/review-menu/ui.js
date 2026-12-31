@@ -22,6 +22,9 @@ export function ink(hex) {
 // Settings → Features: each on unless turned off.
 export const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
 
+// The title a Windows shell leaves behind says nothing about the agent running in it.
+export const shellTitle = (title) => /^(powershell|pwsh|cmd)$/i.test(String(title ?? "").trim());
+
 // Narrower than this, the sidebar is a strip of icons: its lists have no room to be read.
 export const STRIP = 250;
 

@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, closeOverlay, openOverlay, run, theme, spaces, panes, agents, shared, setShared, settings, hc, exec, appHome, readTextFile, home } from "herdr";
-import { CARD, CONTROL, card, row, tile, pic, fact, state, since, textTabs, well, primary, iconButton, heading, sheet, empty, boneRows, hue, arrive, feature, replyChips } from "./ui.js";
+import { shellTitle, CARD, CONTROL, card, row, tile, pic, fact, state, since, textTabs, well, primary, iconButton, heading, sheet, empty, boneRows, hue, arrive, feature, replyChips } from "./ui.js";
 
 const PANEL = 430, MIN_CARD = 218, GAP = 16, CARD_H = 136;
 const FILTERS = [["all", "Everything"], ["blocked", "Needs you"], ["working", "Working"], ["done", "Done"], ["idle", "Idle"], ["shell", "Terminals"]];
@@ -18,7 +18,7 @@ function nameOf(p, tab, alone) {
   if (p.name) return p.name;
   if (tab?.named && alone && tab.name !== p.program?.name) return tab.name;
   const live = clean(p.title), path = /^[~/]|^[A-Za-z]:\\/.test((p.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  if (live && live !== p.terminal && !path && !live.includes("@") && live !== p.program?.name) return live;
+  if (live && live !== p.terminal && !path && !(p.program?.agent && shellTitle(live)) && !live.includes("@") && live !== p.program?.name) return live;
   return p.program?.name || "Terminal";
 }
 const last = (path) => (path ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();

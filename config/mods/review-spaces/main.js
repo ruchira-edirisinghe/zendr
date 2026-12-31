@@ -12,7 +12,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState } from "gpui-base";
 import { spaces, machines, panes, terminals, agents, run, openOverlay, closeOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
-import { CARD, HUES, STRIP, ink, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips } from "./ui.js";
+import { CARD, HUES, STRIP, shellTitle, ink, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips } from "./ui.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < STRIP;
@@ -143,7 +143,7 @@ function sessionName(tab, l) {
   const prog = l?.program?.name;
   const live = clean(l?.title);
   const path = /^[~/]|^[A-Za-z]:\\/.test((l?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling = live && live !== l?.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
+  const telling = live && live !== l?.terminal && live !== prog && !path && !(l?.program?.agent && shellTitle(live)) && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
   const name = (tab.name === prog || !tab.named) && telling ? live : tab.name;
   return /^\d+$/.test(name) ? prog || `Tab ${name}` : name;
 }
@@ -155,7 +155,7 @@ function paneName(p) {
   const prog = p?.program?.name;
   const live = clean(p?.title);
   const path = /^[~/]|^[A-Za-z]:\\/.test((p?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  if (live && live !== p?.terminal && live !== prog && !path && !live.includes("@")) return live;
+  if (live && live !== p?.terminal && live !== prog && !path && !(p?.program?.agent && shellTitle(live)) && !live.includes("@")) return live;
   return prog || "Terminal";
 }
 

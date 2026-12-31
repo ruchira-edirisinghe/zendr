@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { agents, terminals, run, home, sessionBridgeDir, exec, readTextFile, writeTextFile, appHome, panes, spaces, setShared, theme, shared, window, openOverlay, hc } from "herdr";
-import { hue, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive, replyChips, toggle } from "./ui.js";
+import { hue, shellTitle, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive, replyChips, toggle } from "./ui.js";
 
 // Who the hub sends as: the person at the keyboard.
 const ME = { id: "hub", name: "user", role: "human" };
@@ -151,10 +151,12 @@ export default class Hub extends View {
   people() {
     const list = agents(), summaries = shared("agents.summaries") ?? {};
     const byTerminal = new Map(this.peers.filter(p => p.zendr?.terminal).map(p => [p.zendr.terminal, p]));
+    // A session goes by the name its tab was given, when its program hasn't said what it's on.
+    const tabs = new Map(spaces().flatMap(s => s.tabs ?? []).map(tab => [tab.id, tab])), tabOf = new Map(panes().map(p => [p.terminal, tabs.get(p.tab)]));
     const rows = list.map(a => {
-      const peer = byTerminal.get(a.address);
+      const peer = byTerminal.get(a.address), said = (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim(), tab = tabOf.get(a.address);
       return { key: a.address, address: a.address, peer, tint: sessionColor(a.address, a.space), focused: a.focused, name: peer?.name ?? a.space_name ?? a.title, role: peer?.role,
-        space: a.space_name, status: a.status, title: (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim(),
+        space: a.space_name, status: a.status, title: said && !shellTitle(said) ? said : tab?.named ? tab.name : "",
         summary: summaries[a.address] ?? null, app: a.program?.name, program: a.program };
     });
     const shown = new Set(rows.filter(r => r.peer).map(r => r.peer.id));
