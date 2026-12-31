@@ -7,6 +7,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, hc, notify, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, nextCommand, appHome, home, readTextFile, writeTextFile, focused } from "herdr";
+import { Keeper, startCoordinator } from "./coordinator.js";
 import { ink, CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
 
 // A session's own colour (mods/session-color), by terminal address.
@@ -129,7 +130,8 @@ export default class Tabs extends View {
     this.statuses = null;
     setShared("overview.open", null); // one left open when the app last closed
     this.running = new Map(); // terminal -> { name, at }: a command in front of its shell
-    cx.timer.every(500, () => { this.record(); this.commands(); this.bridge(); });
+    cx.timer.every(500, () => { this.record(); this.commands(); this.bridge(); this.keeper.tick(); });
+    this.keeper = new Keeper();
     this.loadPrefs(cx);
     cx.timer.every(1500, cx => this.loadPrefs(cx));
     this.titles = {}; // terminal -> the bridge title last given to its tab
@@ -139,6 +141,7 @@ export default class Tabs extends View {
         const command = await nextCommand();
         if (command === "inbox") openInbox();
         else if (command === "hub") { if (feature("hub")) toggleSide("hub"); }
+        else if (command === "coordinator") startCoordinator({ focus: shared("zendr.features")?.coordinator_always !== true });
         else if (command === "graph") { if (feature("graph")) toggleSide("graph"); }
         else if (command === "overview") toggleOverview();
         else if (command === "grab") openGrab();
@@ -207,6 +210,9 @@ export default class Tabs extends View {
     // Agents live in the Sessions list, under their spaces, unless the separate list is turned on.
     const list = find(layout(), "agents"), separate = f?.agents_list === true;
     if (list && Boolean(list.hidden) === separate) run(separate ? "layout.show" : "layout.hide", { id: "agents" });
+    // The coordinator's card at the top of the sidebar, while it's kept on.
+    const lead = find(layout(), "coordinator"), kept = f?.coordinator_always === true;
+    if (lead && Boolean(lead.hidden) === kept) run(kept ? "layout.show" : "layout.hide", { id: "coordinator" });
     // The line along the bottom (machine, branch, agents) only when asked for.
     const bar = find(layout(), "status");
     if (bar && Boolean(bar.hidden) === (f?.status_bar === true)) run(f?.status_bar === true ? "layout.show" : "layout.hide", { id: "status" });

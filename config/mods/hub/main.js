@@ -9,8 +9,8 @@
 // into a session's inbox, which its bridge picks up within 2 seconds.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
-import { agents, terminals, spaces, focused, run, home, sessionBridgeDir, exec, readTextFile, writeTextFile, theme, shared, window, openOverlay, hc } from "herdr";
-import { hue, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive, replyChips } from "./ui.js";
+import { agents, terminals, run, home, sessionBridgeDir, exec, readTextFile, writeTextFile, appHome, panes, spaces, setShared, theme, shared, window, openOverlay, hc } from "herdr";
+import { hue, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive, replyChips, toggle } from "./ui.js";
 
 // Who the hub sends as: the person at the keyboard.
 const ME = { id: "hub", name: "user", role: "human" };
@@ -18,13 +18,6 @@ const mine = (from) => from?.id === ME.id || from?.name === ME.name;
 const STALE_MS = 30000;
 const FEED_MAX = 150;
 const COORDINATOR = "coordinator";
-const BRIEF = [
-  "You are the coordinator of the Claude Code sessions on this computer, connected through the session bridge.",
-  "Use bridge_peers to see the other sessions (name, role, folder), bridge_send to give them work, ask questions or ask for status,",
-  "and bridge_handoff for larger pieces of work. Each instruction must stand on its own: the others can't see this conversation.",
-  "Ruchira, the person you work for, watches every session in Zendr's hub and may message you or any agent directly.",
-  "Start by listing the peers and asking Ruchira what to work on.",
-].join(" ");
 
 // A session's colour (mods/session-color): its own, else its space's.
 function sessionColor(address, space) {
@@ -132,16 +125,16 @@ export default class Hub extends View {
     cx.notify();
   }
 
-  // A new space running Claude Code as the coordinator, with its brief waiting in its inbox.
-  async startCoordinator(cx) {
-    const folder = focused()?.cwd ?? home();
-    const env = `CLAUDE_SESSION_BRIDGE_NAME=${COORDINATOR} CLAUDE_SESSION_BRIDGE_ROLE=${COORDINATOR}`;
-    const argv = windows()
-      ? ["powershell", "-NoLogo", "-NoExit", "-Command", `$env:CLAUDE_SESSION_BRIDGE_NAME='${COORDINATOR}'; $env:CLAUDE_SESSION_BRIDGE_ROLE='${COORDINATOR}'; claude`]
-      : ["/bin/sh", "-lc", `${env} claude`];
-    await this.deliver([COORDINATOR], BRIEF).catch(() => null);
-    run("space.new", { name: "Coordinator", folder, argv, focus: true });
-    this.to = COORDINATOR;
+  // The coordinator starts with Zendr and stays at the top of the sidebar, or not (settings.json).
+  async keepOn(on, cx) {
+    const file = `${appHome()}/settings.json`, raw = await readTextFile(file).catch(() => null);
+    try {
+      const s = JSON.parse(raw ?? "{}");
+      s.features = { ...(s.features ?? {}) };
+      if (on) s.features.coordinator_always = true; else delete s.features.coordinator_always;
+      await writeTextFile(file, JSON.stringify(s, null, 2) + "\n", raw);
+      setShared("zendr.features", s.features);
+    } catch (e) { this.error = `Couldn't change that: ${e?.message ?? e}`; }
     cx.notify();
   }
 
@@ -194,6 +187,12 @@ export default class Hub extends View {
         .child(outline(t, `hub-msg-${r.key}`, selected ? "Writing to it below" : "Message", () => this.target(r.peer.name), { height: 30, icon: "mods/hub/send.svg", tip: `Write to ${r.peer.name}` })))), i);
   }
 
+  // The agent in the coordinator's space, whether or not the bridge knows it yet.
+  coordinator() {
+    const tabs = new Set((spaces().find((s) => s.id === shared("coordinator")?.space)?.tabs ?? []).map((x) => x.id));
+    return panes().find((p) => tabs.has(p.tab) && p.program?.agent)?.terminal ?? null;
+  }
+
   target(name) {
     this.to = name;
     this.input.set_placeholder?.(name === "*" ? "Message every agent…" : `Message ${name}…`);
@@ -203,7 +202,7 @@ export default class Hub extends View {
   render(cx) {
     const t = theme();
     const rows = this.people();
-    const lead = rows.find(r => isCoordinator(r.peer));
+    const own = this.coordinator(), lead = rows.find(r => isCoordinator(r.peer)) ?? rows.find(r => own && r.address === own);
     const others = rows.filter(r => r !== lead);
     const onBridge = this.peers.length;
     const names = [...new Set(this.peers.map(p => p.name))];
@@ -222,7 +221,10 @@ export default class Hub extends View {
           .child(div().text_size(12.5).line_height("18px").text_color(t.muted).child(this.bridge === false
             ? "Install the session-bridge mod in Claude Code first. Then a coordinator can plan work and message your other agents."
             : "A Claude Code session that plans the work and messages your other agents."))
-          .child(outline(t, "hub-start", "Start coordinator", (cx) => this.startCoordinator(cx), { icon: "mods/hub/crown.svg", tip: "Open a new space running Claude Code as the coordinator" })))
+          .child(outline(t, "hub-start", "Start coordinator", () => { this.to = COORDINATOR; run("review-tabs.coordinator"); }, { icon: "mods/hub/crown.svg", tip: "Open a new space running Claude Code as the coordinator" })))
+        .child(h_flex().px(4).pt(12).gap(12).items_center()
+          .child(v_flex().flex_1().min_w(0).gap(1).child(div().text_size(13).font_semibold().child("Always on")).child(div().text_size(12).line_height("16px").text_color(t.muted).child("Starts with Zendr and stays at the top of the sidebar.")))
+          .child(toggle(t, "hub-always", (shared("zendr.features") ?? {}).coordinator_always === true, (on, cx) => { this.keepOn(on, cx); })))
         .child(section(t, "Agents", others.length ? count(t, others.length) : null))
         .when(this.bridge === null && !others.length, el => el.child(boneRows(t, "hub-loading", 3)))
         .when(this.bridge !== null && !others.length, el => el.child(empty(t, "mods/hub/users.svg", "No agents running", "Start one from the sheet at the bottom left.")))
