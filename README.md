@@ -127,7 +127,7 @@ Install `Zendr-<version>-android.apk` from the [latest release](https://github.c
 <details>
 <summary><b>Update, or uninstall</b></summary>
 
-**Update:** download the new zip and run its `install.ps1` again. Running terminals keep running. An open Zendr keeps working until you reopen it.
+**Update:** download the new zip and run its `install.ps1` again. Running terminals keep running. An open Zendr closes and comes back as the new version.
 
 **Uninstall:**
 1. Quit Zendr, and stop the core with `hc server stop`.
