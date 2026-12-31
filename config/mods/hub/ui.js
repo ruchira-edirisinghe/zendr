@@ -22,6 +22,9 @@ export function ink(hex) {
 // Settings → Features: each on unless turned off.
 export const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
 
+// Narrower than this, the sidebar is a strip of icons: its lists have no room to be read.
+export const STRIP = 250;
+
 export function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -88,10 +91,10 @@ export const pic = (t, program, size = 18) => program?.icon
   : svg("mods/workspace-chrome/terminal.svg").size(size - 1).flex_none().text_color(t.muted);
 
 // Small choices in a line; the picked one is white. items: [{ id, label, icon?, tip?, tone? }]
-// tone: a hex the choice is tinted with, quietly.
-export const chips = (t, id, items, on, pick, height = 34) => h_flex().gap(6).w_full().min_w(0).children(items.map((it) => {
+// tone: a hex the choice is tinted with, quietly. fit: a longer one takes more of the line.
+export const chips = (t, id, items, on, pick, height = 34, fit = false) => h_flex().gap(6).w_full().min_w(0).children(items.map((it) => {
   const picked = it.id === on;
-  return h_flex().id(`${id}-${it.id}`).flex_1().min_w(0).h(height).px(8).gap(6).items_center().justify_center().rounded(CONTROL).border_1().cursor_pointer()
+  return h_flex().id(`${id}-${it.id}`)[fit ? "flex_auto" : "flex_1"]().min_w(0).h(height).px(5).gap(6).items_center().justify_center().rounded(CONTROL).border_1().cursor_pointer()
     .text_size(12.5).font_semibold().bg(picked ? t.solid : it.tone ? it.tone + "24" : "#00000000").border_color(picked ? t.solid : it.tone ? it.tone + "5c" : t.input).text_color(picked ? t.solid_foreground : it.tone ?? t.foreground)
     .when(!picked, (el) => el.hover((s) => s.bg(it.tone ? it.tone + "40" : t.hover)))
     .when(Boolean(it.tip), (el) => el.tooltip(it.tip))
@@ -112,7 +115,7 @@ export function replyTone(t, text, i = 0) {
   return t[REPLY_HUES[i % REPLY_HUES.length]];
 }
 export const replyChips = (t, id, options, pick, height = 34) => chips(t, id,
-  options.map((o, i) => ({ id: o.id, label: o.label, tip: `${o.text} (presses ${o.id} in the terminal)`, tone: replyTone(t, o.text, i) })), null, pick, height);
+  options.map((o, i) => ({ id: o.id, label: o.label, tip: `${o.text} (presses ${o.id} in the terminal)`, tone: replyTone(t, o.text, i) })), null, pick, height, true);
 
 // The one main button of a place: white, the full width unless told otherwise.
 export const primary = (t, id, label, fn, { height = 42, off = false, icon = null, busy = false } = {}) => h_flex().id(id).role("button").h(height).px(18).gap(8).items_center().justify_center().rounded(CONTROL)

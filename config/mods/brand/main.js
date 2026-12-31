@@ -2,17 +2,20 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, run, window, shared, setShared, layout, updates } from "herdr";
-import { find, iconButton, feature } from "./ui.js";
+import { find, iconButton, feature, STRIP } from "./ui.js";
 
 const WIDTH = 296;
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const width = () => find(layout(), "sidebar")?.size?.px ?? WIDTH;
 
+// The strip's own width (on macOS the traffic lights need more).
+const strip = () => (window()?.platform === "macos" ? 76 : 56);
+
 function fold() {
-  const narrow = width() < 160;
+  const narrow = width() < STRIP;
   if (!narrow) setShared("sidebar.width", width());
   setShared("sidebar.collapsed", !narrow);
-  run("layout.resize", { id: "sidebar", px: narrow ? Math.max(WIDTH, shared("sidebar.width") ?? 0) : window()?.platform === "macos" ? 76 : 56 });
+  run("layout.resize", { id: "sidebar", px: narrow ? Math.max(WIDTH, shared("sidebar.width") ?? 0) : strip() });
 }
 
 // The gear carries a dot while an update waits for you.
@@ -25,8 +28,20 @@ function settings(t) {
 }
 
 export default class Brand extends View {
-  render() {
-    const t = theme(), narrow = width() < 160, mac = window()?.platform === "macos" && !window()?.fullscreen;
+  // Dragged into a strip: once the edge rests, it takes the strip's own width.
+  settle(cx) {
+    const now = width();
+    if (now >= STRIP || now === strip() || now === this.seen) return;
+    this.seen = now;
+    cx.timer.after(450, () => {
+      this.seen = null;
+      if (width() === now) run("layout.resize", { id: "sidebar", px: strip() });
+    });
+  }
+
+  render(cx) {
+    this.settle(cx);
+    const t = theme(), narrow = width() < STRIP, mac = window()?.platform === "macos" && !window()?.fullscreen;
     const mark = image("frame/welcome/herdr.png").size(28).rounded(8);
     if (narrow) return h_flex().size_full().items_center().justify_center()
       .when(!mac, (el) => el.child(div().id("brand").cursor_pointer().tooltip("Show the sidebar").on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(fold).child(mark)));

@@ -5,7 +5,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, theme, run, spaces, layout, updates, knownAgents, shared, setShared, openOverlay, window } from "herdr";
-import { CARD, claudeArgv, claudeLaunch, find, iconButton, primary, sheet } from "./ui.js";
+import { CARD, STRIP, claudeArgv, claudeLaunch, find, iconButton, primary, sheet } from "./ui.js";
 
 const OPEN = 236, CLAUDE = 346, FOLDED = 92, RAIL = 122;
 const PURPLE = "#8b7cf6";
@@ -44,7 +44,7 @@ export default class StartSheet extends View {
   }
 
   render(cx) {
-    const t = theme(), narrow = (find(layout(), "sidebar")?.size?.px ?? 296) < 160;
+    const t = theme(), narrow = (find(layout(), "sidebar")?.size?.px ?? 296) < STRIP;
     if (this.where !== undefined && this.where !== this.machine()) this.look(cx);
     const space = spaces().find((s) => s.active);
     const known = shared(KNOWN)?.[this.machine() ?? ""] ?? [];

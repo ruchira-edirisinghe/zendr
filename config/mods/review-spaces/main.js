@@ -12,10 +12,10 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState } from "gpui-base";
 import { spaces, machines, panes, terminals, agents, run, openOverlay, closeOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
-import { CARD, HUES, ink, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips } from "./ui.js";
+import { CARD, HUES, STRIP, ink, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips } from "./ui.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
-const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < STRIP;
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -41,6 +41,8 @@ const SIDE_MIN = 48;
 // The two lists as two buttons that can't be mistaken for each other: Sessions is a blue box
 // with a terminal in it, Agents a violet pill with people. The one you're on is filled in.
 function viewButtons(t, on, counts, waiting, pick) {
+  // Without room to spare, their words and counts are enough.
+  const tight = (find(layout(), "sidebar")?.size?.px ?? 296) < 285;
   const button = (id, label, icon, hue, radius) => {
     const here = on === id, n = counts[id], alert = id === "agents" && waiting;
     return h_flex().id(`sessions-view-${id}`).role("tab").aria_selected(here).relative().h(34).pl(9).pr(n ? 6 : 11).gap(6).items_center().flex_none().rounded(radius).cursor_pointer()
@@ -49,7 +51,7 @@ function viewButtons(t, on, counts, waiting, pick) {
       .on_click((_e, cx) => { pick(id); cx.notify(); })
       .when(!here, (el) => el.hover((s) => s.bg(hue + "1c").border_color(hue + "66").text_color(t.foreground)))
       .child(div().id(`sessions-view-${id}-fill`).absolute().inset_0().rounded(radius - 1).bg(hue + "3a").opacity(here ? 1 : 0).transition("opacity", 180))
-      .child(svg(icon).size(15).flex_none().text_color(hue))
+      .when(!tight, (el) => el.child(svg(icon).size(15).flex_none().text_color(hue)))
       .child(label)
       .when(n > 0, (el) => el.child(div().flex_none().min_w(20).h(20).px(6).rounded(Math.min(radius, 10) - 3 + (radius > 12 ? 3 : 0)).flex().items_center().justify_center()
         .bg(alert ? t.blocked : hue + (here ? "" : "33")).text_size(11.5).font_bold().text_color(alert ? ink(t.blocked) : here ? ink(hue) : t.foreground).child(n > 99 ? "99+" : String(n))));
