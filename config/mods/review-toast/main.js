@@ -9,12 +9,14 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, run, theme, shared, setShared } from "herdr";
+import { tile, outline, iconButton } from "./ui.js";
 
 const icon = (name) => `mods/inbox/${name}.svg`;
 // Each kind in words and an icon, as the inbox shows them.
 const KINDS = {
   blocked: { label: "Needs you", icon: "alert", color: "blocked" },
   done: { label: "Finished", icon: "done", color: "done" },
+  command: { label: "Finished", icon: "done", color: "done" },
   bridge: { label: "Message", icon: "message", color: "accent" },
   error: { label: "Error", icon: "alert", color: "blocked" },
   warning: { label: "Warning", icon: "alert", color: "working" },
@@ -26,7 +28,7 @@ let seq = 0;
 // blocked, done, bridge or other: what Settings → Notifications calls it. The app names
 // its agent toasts (kind); older builds only say so by their action and level.
 function noteKind(p) {
-  if (p.kind === "blocked" || p.kind === "done" || p.kind === "bridge" || p.kind === "other") return p.kind;
+  if (p.kind === "blocked" || p.kind === "done" || p.kind === "bridge" || p.kind === "command" || p.kind === "other") return p.kind;
   if (p.action?.name === "agent.focus") return p.level === "error" ? "blocked" : "done";
   return "other";
 }
@@ -35,7 +37,7 @@ const look = (p, kind) => KINDS[kind === "other" ? (p.level === "error" ? "error
 function remember(p, kind) {
   if (!p.title && !p.body) return;
   // review-tabs logs agents and the session bridge itself.
-  if (kind === "bridge" || (shared("notify.prefs") ?? {})[kind]?.inbox === false) return;
+  if (kind === "bridge" || kind === "command" || (shared("notify.prefs") ?? {})[kind]?.inbox === false) return;
   const log = shared("inbox.log") ?? [], now = Date.now();
   const terminal = p.action?.args?.terminal;
   if (terminal && log.some(e => e.kind !== "toast" && e.terminal === terminal && now - e.at < 10000)) return;
@@ -65,44 +67,35 @@ export default class Toast extends View {
     const text = (value) => p.fitHeight
       ? div().child(typeof value === "string" && value.length > 180 ? value.slice(0, 179) + "…" : value)
       : div().truncate().child(typeof value === "string" ? value.split("\n", 1)[0] : value);
+    // A card like the ones in the sidebar: a tile in the kind's colour, what happened, where.
     return h_flex()
       .id("toast")
-      .when(p.fitHeight, (el) => el.w_full().min_h(64).flex_none().py(11))
+      .when(p.fitHeight, (el) => el.w_full().min_h(68).flex_none().py(13))
       .when(!p.fitHeight, (el) => el.size_full())
       .pl(14)
-      .pr(8)
-      .gap(11)
-      .items_start()
+      .pr(10)
+      .gap(13)
+      .items_center()
       .bg(t.popover)
-      .border_l(3)
-      .border_color(color)
       .cursor_pointer()
-      .hover((s) => s.bg(t.hover))
+      .hover((s) => s.bg(t.selected))
       .on_click(() => {
         if (p.action?.name) run(p.action.name, p.action.args ?? {});
         closeOverlay(p.overlay);
       })
-      .child(p.icon
-        ? image(p.icon).w(18).h(18).mt(4).flex_none()
-        : div().mt(1).size(28).flex_none().flex().items_center().justify_center().rounded(14).bg(color + "26").child(svg(icon(k.icon)).size(15).text_color(color)))
+      .child(tile(t, p.icon ? image(p.icon).w(20).h(20) : svg(icon(k.icon)).size(19).text_color(color), 38, p.icon ? t.canvas : color + "26"))
       .child(
         v_flex()
           .flex_1()
           .min_w(0)
           .gap(2)
-          .child(div().text_size(10.5).font_semibold().text_color(color).child(k.label.toUpperCase()))
-          .child(text(login ? `${login[1]} needs a login: run` : p.title ?? "").font_semibold().text_size(13).line_height("18px").text_color(t.foreground))
-          .when(!login && Boolean(p.body), (el) => el.child(text(p.body).text_size(12).line_height("16px").text_color(t.muted)))
+          .child(text(login ? `${login[1]} needs a login: run` : p.title ?? "").font_semibold().text_size(14).line_height("19px").text_color(t.foreground))
+          .when(!login && Boolean(p.body), (el) => el.child(text(p.body).text_size(12.5).line_height("17px").text_color(t.muted)))
+          .when(!login && !p.body, (el) => el.child(div().text_size(12).text_color(color).child(k.label)))
           .when(Boolean(login), (el) => el.child(h_flex().gap(8).items_center()
-            .child(div().flex_1().min_w(0).truncate().tooltip(command).text_size(12).text_color(t.muted).child(command))
-            .child(div().id("toast-login-copy").flex_none().px(6).py(3).rounded(4).bg(t.raised)
-              .text_size(12).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
-              .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(command); this.copied = true; cx.notify(); })
-              .child(this.copied ? "Copied" : "Copy")))),
+            .child(div().flex_1().min_w(0).truncate().tooltip(command).text_size(12.5).text_color(t.muted).child(command))
+            .child(outline(t, "toast-login-copy", this.copied ? "Copied" : "Copy", (cx) => { cx.write_to_clipboard(command); this.copied = true; }, { height: 28 })))),
       )
-      .child(div().id("toast-close").size(24).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim)
-        .hover(s => s.bg(t.raised).text_color(t.foreground)).tooltip("Dismiss")
-        .on_click((_e, cx) => { cx.stop_propagation(); closeOverlay(p.overlay); })
-        .child(svg(icon("x")).size(13)));
+      .child(iconButton(t, "toast-close", icon("x"), "Dismiss", () => closeOverlay(p.overlay), { size: 28, glyph: 13 }));
   }
 }

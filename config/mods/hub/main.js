@@ -8,16 +8,15 @@
 // events/<id>.json per sent message. The hub reads those, and sends by writing a message
 // into a session's inbox, which its bridge picks up within 2 seconds.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, terminals, spaces, focused, run, home, sessionBridgeDir, exec, readTextFile, writeTextFile, theme, shared, window, openOverlay } from "herdr";
+import { v_flex, h_flex, InputState } from "gpui-base";
+import { agents, terminals, spaces, focused, run, home, sessionBridgeDir, exec, readTextFile, writeTextFile, theme, shared, window, openOverlay, hc } from "herdr";
+import { hue, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive } from "./ui.js";
 
 // Who the hub sends as: the person at the keyboard.
 const ME = { id: "hub", name: "ruchira", role: "human" };
 const STALE_MS = 30000;
 const FEED_MAX = 150;
 const COORDINATOR = "coordinator";
-// Every status says itself in words, not by colour alone.
-const STATUS = { working: ["Working", "working"], blocked: ["Needs you", "blocked"], done: ["Done", "done"], idle: ["Idle", "dim"] };
 const BRIEF = [
   "You are the coordinator of the Claude Code sessions on this computer, connected through the session bridge.",
   "Use bridge_peers to see the other sessions (name, role, folder), bridge_send to give them work, ask questions or ask for status,",
@@ -27,11 +26,9 @@ const BRIEF = [
 ].join(" ");
 
 // A session's colour (mods/session-color): its own, else its space's.
-const SESSION_HEX = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 function sessionColor(address, space) {
-  if ((shared("zendr.features") ?? {}).session_colors === false) return null;
-  const c = (address && (shared("agent.colors") ?? {})[address]) || (space && (shared("space.colors") ?? {})[space]);
-  return c ? SESSION_HEX[c] ?? (c.startsWith("#") ? c : null) : null;
+  if (!feature("session_colors")) return null;
+  return hue((address && (shared("agent.colors") ?? {})[address]) || (space && (shared("space.colors") ?? {})[space]));
 }
 
 const slash = (p) => (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -161,63 +158,42 @@ export default class Hub extends View {
       const peer = byTerminal.get(a.address);
       return { key: a.address, address: a.address, peer, tint: sessionColor(a.address, a.space), focused: a.focused, name: peer?.name ?? a.space_name ?? a.title, role: peer?.role,
         space: a.space_name, status: a.status, title: (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim(),
-        summary: summaries[a.address] ?? null, app: a.program?.name };
+        summary: summaries[a.address] ?? null, app: a.program?.name, program: a.program };
     });
     const shown = new Set(rows.filter(r => r.peer).map(r => r.peer.id));
     for (const p of this.peers) if (!shown.has(p.id)) rows.push({ key: p.id, peer: p, name: p.name, role: p.role, space: slash(p.cwd).split("/").pop(), status: null, title: "", summary: null });
     return rows;
   }
 
-  statusPill(t, status) {
-    const [label, color] = STATUS[status] ?? ["Not in Zendr", "dim"];
-    return h_flex().flex_none().h(18).px(6).gap(4).items_center().rounded(5).bg(t[color] + "22").text_size(10.5).font_semibold().text_color(t[color])
-      .when(status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(10).spin(900)))
-      .child(label);
-  }
-
-  card(t, r, lead) {
+  // An agent: its program, name and state, what it's on, and the answers it waits for.
+  card(t, r, lead, i = 0) {
     const title = r.title && r.title !== r.app && r.title !== r.name ? r.title : null;
     const selected = r.peer && this.to === r.peer.name;
-    return v_flex().id(`hub-${r.key}`).w_full().flex_none().p(10).gap(4).rounded(9).border_1()
-      .border_color(lead ? t.accent : r.status === "blocked" ? t.blocked : selected ? t.accent + "88" : t.border)
-      .bg(lead ? t.accent + "12" : t.raised).cursor_pointer().hover(s => s.bg(t.hover))
-      // The session's colour tints the whole card; the one you're in is stronger and outlined.
-      .when(Boolean(r.tint), el => el.bg(r.tint + (r.focused ? "42" : "1c")).hover(s => s.bg(r.tint + (r.focused ? "4d" : "2e")))
-        .when(Boolean(r.focused), el => el.border_color(r.tint + "cc")))
+    const replies = r.status === "blocked" && r.address ? (shared("agents.answers") ?? {})[r.address] ?? [] : [];
+    return arrive(row(t, `hub-${r.key}`, Boolean(r.focused)).p(12).gap(10).when(Boolean(r.address), el => el.cursor_pointer())
+      .when(r.status === "blocked" && !r.focused, el => el.border_color(t.blocked + "99"))
       .when(Boolean(r.address), el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation();
         openOverlay({ mod: "session-color", kind: "popup", width: 268, props: { kind: "agent", id: r.address, name: r.name } }); }))
       .tooltip(r.address ? "Show this agent's terminal" : "Runs outside Zendr")
       .on_click(() => { if (r.address) this.show(r.address); })
-      .child(h_flex().gap(7).items_center()
-        .when(lead, el => el.child(svg("mods/hub/crown.svg").size(14).flex_none().text_color(t.accent)))
-        .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(r.name ?? "agent"))
-        .when(Boolean(r.role && r.role !== "general" && r.role !== COORDINATOR), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(r.role)))
-        .child(div().flex_1())
-        .child(this.statusPill(t, r.status)))
-      .when(Boolean(r.space), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(r.peer ? `${r.space}` : `${r.space} · not on the bridge`)))
-      .when(Boolean(title), el => el.child(div().truncate().text_size(12).text_color(t.muted).child(title)))
-      .when(Boolean(r.summary), el => el.child(div().truncate().text_size(11.5).text_color(t.dim).child(r.summary)))
-      .when(Boolean(r.peer), el => el.child(h_flex().pt(2).gap(6)
-        .child(this.button(t, `hub-msg-${r.key}`, "mods/hub/send.svg", selected ? "Messaging" : "Message", `Write to ${r.peer.name}`, () => this.target(r.peer.name), selected))));
+      .child(h_flex().gap(11).items_center()
+        .child(tile(t, lead ? svg("mods/hub/crown.svg").size(19).text_color(t.foreground) : pic(t, r.program, 19), 38, r.tint ? r.tint + "40" : t.canvas))
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(h_flex().gap(8).items_center()
+            .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(title ?? r.name ?? "Agent"))
+            .child(state(t, r.status, 11.5) ?? div().flex_none().text_size(11.5).text_color(t.dim).child("Elsewhere")))
+          .child(div().truncate().text_size(12).text_color(t.muted)
+            .child([title ? r.name : null, r.space !== r.name ? r.space : null, r.role && r.role !== "general" && r.role !== COORDINATOR ? r.role : null, r.peer ? null : "not on the bridge"].filter(Boolean).join(" · ") || r.app || "Agent"))))
+      .when(Boolean(r.summary), el => el.child(div().truncate().text_size(12.5).text_color(r.status === "blocked" ? t.blocked : t.muted).child(r.summary)))
+      .when(replies.length > 0, el => el.child(chips(t, `hub-answer-${r.key}`, replies.map(o => ({ id: o.id, label: o.label, tip: o.text })), null, (id) => { hc(["keys", r.address, id]).catch(() => {}); })))
+      .when(Boolean(r.peer), el => el.child(h_flex()
+        .child(outline(t, `hub-msg-${r.key}`, selected ? "Writing to it below" : "Message", () => this.target(r.peer.name), { height: 30, icon: "mods/hub/send.svg", tip: `Write to ${r.peer.name}` })))), i);
   }
 
   target(name) {
     this.to = name;
     this.input.set_placeholder?.(name === "*" ? "Message every agent…" : `Message ${name}…`);
     this.input.focus?.();
-  }
-
-  button(t, id, icon, label, tip, fn, on = false) {
-    return h_flex().id(id).flex_none().h(24).px(8).gap(5).items_center().rounded(6).text_size(11.5)
-      .bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted).border_1().border_color(t.border)
-      .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
-      .on_click((_e, cx) => { cx.stop_propagation(); fn(cx); cx.notify(); })
-      .when(Boolean(icon), el => el.child(svg(icon).size(12)))
-      .child(label);
-  }
-
-  section(t, label, extra) {
-    return h_flex().px(2).pt(10).pb(4).gap(6).items_center().text_size(10.5).font_semibold().text_color(t.dim).child(label.toUpperCase()).when(Boolean(extra), el => el.child(extra));
   }
 
   render(cx) {
@@ -228,53 +204,41 @@ export default class Hub extends View {
     const onBridge = this.peers.length;
     const names = [...new Set(this.peers.map(p => p.name))];
     if (this.to !== "*" && this.to !== COORDINATOR && !names.includes(this.to)) this.to = lead ? COORDINATOR : names[0] ?? COORDINATOR;
-    const chip = (name, label) => this.button(t, `hub-to-${name}`, null, label, name === "*" ? "Send to every session on the bridge" : `Send to ${name}`, () => this.target(name), this.to === name);
+    const to = [{ id: COORDINATOR, label: "Coordinator", tip: "Send to the coordinator" }, ...names.filter(n => n !== COORDINATOR).slice(0, 2).map(n => ({ id: n, label: n, tip: `Send to ${n}` })),
+      ...(names.length > 1 ? [{ id: "*", label: "Everyone", tip: "Send to every session on the bridge" }] : [])];
+    if (!to.some(o => o.id === this.to)) to.splice(1, 1, { id: this.to, label: this.to, tip: `Send to ${this.to}` });
 
-    return v_flex().id("hub").size_full().min_h(0).bg(t.background).border_l(1).border_color(t.border).text_color(t.foreground).text_size(12.5)
-      // Header
-      .child(h_flex().h(42).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(svg("mods/hub/users.svg").size(15).text_color(t.muted))
-        .child(div().font_semibold().child("Hub"))
-        .child(div().flex_1().truncate().text_size(11).text_color(t.dim).child(`${rows.length} agent${rows.length === 1 ? "" : "s"} · ${onBridge} on the bridge`)))
-      .child(v_flex().id("hub-body").flex_1().min_h(0).overflow_y_scroll().px(10).pb(10)
-        // Coordinator
-        .child(this.section(t, "Coordinator"))
-        .child(lead ? this.card(t, lead, true) : v_flex().w_full().p(10).gap(8).rounded(9).border_1().border_color(t.border).bg(t.raised)
-          .child(div().text_size(12).text_color(t.muted).child(this.bridge === false
-            ? "The session bridge isn't set up yet. Install the session-bridge mod in Claude Code, then start a coordinator here."
-            : "No coordinator yet. A coordinator is a Claude Code session that plans the work and messages the other agents for you."))
-          .child(h_flex().child(this.button(t, "hub-start", "mods/hub/crown.svg", "Start coordinator", "Open a new space running Claude Code as the coordinator", (cx) => this.startCoordinator(cx), true))))
-        // Agents
-        .child(this.section(t, "Agents", others.length ? div().text_color(t.dim).child(String(others.length)) : null))
-        .when(!others.length, el => el.child(div().px(2).text_size(12).text_color(t.dim).child("No agents running. Start Claude Code in any space.")))
-        .children(others.map(r => div().pb(6).child(this.card(t, r, false))))
-        // Messages
-        .child(this.section(t, "Messages"))
-        .when(!this.feed.length, el => el.child(div().px(2).text_size(12).text_color(t.dim).child("Messages between sessions appear here.")))
-        .children(this.feed.slice(-40).map(e => v_flex().w_full().flex_none().px(8).py(6).gap(2).rounded(7).hover(s => s.bg(t.hover))
-          .child(h_flex().gap(5).items_center().text_size(11)
+    return v_flex().id("hub").size_full().min_h(0).text_color(t.foreground).text_size(13)
+      .child(panelHead(t, "Hub", `${rows.length} agent${rows.length === 1 ? "" : "s"}, ${onBridge} on the bridge`,
+        [iconButton(t, "hub-close", "mods/workspace-chrome/x.svg", "Close", () => run("layout.hide", { id: "side" }))]))
+      .child(v_flex().id("hub-body").flex_1().min_h(0).overflow_y_scroll().px(4).pb(12)
+        .child(lead ? this.card(t, lead, true) : row(t, "hub-none").p(14).gap(12)
+          .child(h_flex().gap(11).items_center().child(tile(t, svg("mods/hub/crown.svg").size(19).text_color(t.foreground), 38, t.canvas))
+            .child(div().flex_1().text_size(14).font_semibold().child("No coordinator yet")))
+          .child(div().text_size(12.5).line_height("18px").text_color(t.muted).child(this.bridge === false
+            ? "Install the session-bridge mod in Claude Code first. Then a coordinator can plan work and message your other agents."
+            : "A Claude Code session that plans the work and messages your other agents."))
+          .child(outline(t, "hub-start", "Start coordinator", (cx) => this.startCoordinator(cx), { icon: "mods/hub/crown.svg", tip: "Open a new space running Claude Code as the coordinator" })))
+        .child(section(t, "Agents", others.length ? count(t, others.length) : null))
+        .when(this.bridge === null && !others.length, el => el.child(boneRows(t, "hub-loading", 3)))
+        .when(this.bridge !== null && !others.length, el => el.child(empty(t, "mods/hub/users.svg", "No agents running", "Start one from the sheet at the bottom left.")))
+        .child(v_flex().gap(8).children(others.map((r, i) => this.card(t, r, false, i + 1))))
+        .child(section(t, "Messages"))
+        .when(!this.feed.length, el => el.child(div().px(4).text_size(12.5).text_color(t.dim).child("What sessions say to each other shows up here.")))
+        .children(this.feed.slice(-40).map(e => v_flex().w_full().flex_none().px(8).py(8).gap(3).rounded(10).hover(s => s.bg(t.hover))
+          .child(h_flex().gap(6).items_center().text_size(12)
             .child(div().font_semibold().text_color(e.from?.name === ME.name ? t.accent : t.foreground).child(e.from?.name === ME.name ? "You" : e.from?.name ?? "?"))
-            .child(div().text_color(t.dim).child("→"))
+            .child(div().text_color(t.dim).child("to"))
             .child(div().min_w(0).truncate().text_color(t.muted).child((e.to ?? []).join(", ")))
-            .when(e.kind && e.kind !== "message", el => el.child(div().flex_none().px(5).rounded(4).bg(t.chrome).text_size(10).text_color(t.dim).child(e.kind)))
             .child(div().flex_1())
-            .child(div().flex_none().text_color(t.dim).child(ago(e.at))))
-          .child(div().truncate().text_size(12).text_color(t.foreground).child(e.preview ?? "")))))
-      // Composer
-      .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border).bg(t.chrome)
-        .child(h_flex().gap(5).flex_wrap().items_center()
-          .child(div().text_size(11).text_color(t.dim).child("To"))
-          .child(chip(COORDINATOR, "Coordinator"))
-          .children(names.filter(n => n !== COORDINATOR).map(n => chip(n, n)))
-          .when(names.length > 1, el => el.child(chip("*", "Everyone"))))
-        .child(h_flex().gap(6).items_center()
-          .child(div().id("hub-input").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).bg(t.background).border_1()
-            .border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .child(Input.new(this.input).h_full().text_size(12.5).text_color(t.foreground)))
-          .child(h_flex().id("hub-send").flex_none().h(32).px(12).gap(6).items_center().rounded(8).bg(t.accent).text_color(t.accent_foreground ?? t.background)
-            .text_size(12).font_semibold().cursor_pointer().hover(s => s.opacity(0.9)).tooltip("Send (Enter)")
-            .on_click((_e, cx) => this.send(cx))
-            .child(svg("mods/hub/send.svg").size(13)).child("Send")))
-        .child(div().text_size(10.5).text_color(this.error ? t.blocked : t.dim).child(this.error ?? `Sends as you (${ME.name}). Agents read it as a message from a peer.`)));
+            .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(e.at))))
+          .child(div().truncate().text_size(12.5).text_color(t.foreground).child(e.preview ?? "")))))
+      // Write to them.
+      .child(sheet(t, "hub-write").pt(14)
+        .when(to.length > 1, el => el.child(chips(t, "hub-to", to, this.to, (id) => this.target(id), 32)))
+        .child(h_flex().gap(8).items_center()
+          .child(div().flex_1().min_w(0).child(well(t, "hub-input", this.input, { icon: null, focused: this.typing, height: 40 })))
+          .child(primary(t, "hub-send", "Send", (cx) => this.send(cx), { height: 40 })))
+        .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.blocked).child(this.error))));
   }
 }

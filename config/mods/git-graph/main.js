@@ -6,9 +6,10 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { exec, theme, spaces, panes, focused, shared, setShared, run, layout, window } from "herdr";
 import { fileIcon } from "./lang.js";
+import { find as findNode, iconButton, panelHead, tile, row as cardRow, count, boneRows, empty } from "./ui.js";
 
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
-const LIMIT = 400, LANE = 14, ROW = 46, FILE_ROW = 28, MAX_LANES = 12;
+const LIMIT = 400, LANE = 14, ROW = 50, FILE_ROW = 30, MAX_LANES = 12;
 const ICON = name => `mods/review-file/icons/${name}.svg`;
 const STATUS = { A: ["Added", "ansi2"], M: ["Modified", "blocked"], D: ["Deleted", "ansi1"], R: ["Renamed", "ansi4"], C: ["Copied", "ansi4"], T: ["Type changed", "blocked"] };
 
@@ -19,11 +20,6 @@ function place() {
   if (pane?.cwd) return { cwd: pane.cwd, on, space: space?.id };
   const tabs = new Set((space?.tabs ?? []).map(t => t.id)), terminal = all.find(p => tabs.has(p.tab) && p.cwd);
   return { cwd: terminal?.cwd || f?.cwd || space?.folder, on, space: space?.id };
-}
-function findNode(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) { const found = findNode(child, id); if (found) return found; }
-  return null;
 }
 function since(seconds) {
   const s = Math.max(0, Date.now() / 1000 - seconds);
@@ -170,7 +166,7 @@ export default class GitGraph extends View {
     }
     const merge = c.parents.length > 1, head = c.refs.some(r => r.startsWith("HEAD"));
     parts.push(div().absolute().left(x(c.lane) - 5).top(mid - 5).size(10).rounded(5).border_2().border_color(color(c.lane))
-      .bg(merge ? t.background : color(c.lane)).when(head, e => e.size(12).left(x(c.lane) - 6).top(mid - 6).rounded(6).border_color(t.foreground)));
+      .bg(merge ? t.canvas : color(c.lane)).when(head, e => e.size(12).left(x(c.lane) - 6).top(mid - 6).rounded(6).border_color(t.foreground)));
     return div().relative().flex_none().h(ROW).w(Math.max(1, c.width) * LANE + 6).children(parts);
   }
 
@@ -186,7 +182,7 @@ export default class GitGraph extends View {
   row(c, t) {
     const open = this.open === c.hash;
     const head = c.refs.some(r => r.startsWith("HEAD"));
-    return h_flex().id(`commit-${c.hash}`).w_full().h(ROW).flex_none().pr(10).items_center().cursor_pointer()
+    return h_flex().id(`commit-${c.hash}`).w_full().h(ROW).flex_none().pr(10).items_center().rounded(12).cursor_pointer()
       .when(open, e => e.bg(t.selected)).hover(s => s.bg(t.hover))
       .tooltip(`${c.hash.slice(0, 10)} · ${c.author} · ${new Date(c.at * 1000).toLocaleString()}\n${c.subject}\nClick to see its files`)
       .child(div().w(8).flex_none())
@@ -195,9 +191,9 @@ export default class GitGraph extends View {
         .child(h_flex().gap(5).items_center().min_w(0)
           .children(c.refs.slice(0, 3).map(r => this.ref(r, t)))
           .when(c.refs.length > 3, e => e.child(div().text_size(10).text_color(t.dim).child(`+${c.refs.length - 3}`)))
-          .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).when(head, e => e.font_semibold()).child(c.subject || "(no message)")))
-        .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
-          .child(div().font_family("JetBrains Mono").text_size(10.5).child(c.hash.slice(0, 7)))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).when(head, e => e.font_bold()).child(c.subject || "(no message)")))
+        .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim)
+          .child(div().font_family("JetBrains Mono").text_size(11).child(c.hash.slice(0, 7)))
           .child(div().min_w(0).truncate().child(c.author))
           .child(div().flex_none().child(`· ${since(c.at)}`))));
   }
@@ -235,24 +231,18 @@ export default class GitGraph extends View {
     }
     for (const it of items) byKey.set(it.key, it);
     const heights = items.map(it => it.sub ? FILE_ROW : ROW);
-    const button = (id, icon, tip, action, on = false) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6)
-      .text_color(on ? t.foreground : t.muted).when(on, e => e.bg(t.selected)).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-      .tooltip(tip).on_click((_e, cx) => { action(cx); cx.notify(); }).child(svg(icon).size(14));
     const name = this.root ? this.root.split(/[\\/]/).pop() : "";
-    return v_flex().id("git-graph").size_full().min_h(0).bg(t.background).border_l(1).border_color(t.border).text_color(t.foreground).text_size(12.5)
-      .child(h_flex().h(46).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(svg(ICON("graph")).size(16).text_color(t.accent))
-        .child(v_flex().flex_1().min_w(0)
-          .child(div().text_size(13).font_semibold().child("Source control graph"))
-          .child(div().text_size(11).text_color(t.dim).truncate().child(this.root ? `${name} · ${this.commits.length} commit${this.commits.length === 1 ? "" : "s"}` : "")))
-        .child(button("graph-all", ICON("files"), this.all ? "Showing every branch: click for this branch only" : "Showing this branch: click for every branch", cx => { this.all = !this.all; this.refresh(cx, true); }, this.all))
-        .child(button("graph-refresh", ICON("goto"), "Reload", cx => this.refresh(cx, true))))
-      .when(this.changes > 0, e => e.child(h_flex().id("graph-changes").h(34).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .cursor_pointer().hover(s => s.bg(t.hover)).tooltip("Show the uncommitted changes in the code view")
+    const waiting = !this.error && (this.loading || this.resolving);
+    return v_flex().id("git-graph").size_full().min_h(0).text_color(t.foreground).text_size(13)
+      .child(panelHead(t, "Graph", this.root ? `${name}, ${this.commits.length} commit${this.commits.length === 1 ? "" : "s"}${this.all ? "" : " on this branch"}` : null, [
+        iconButton(t, "graph-all", ICON("files"), this.all ? "Showing every branch: click for this branch only" : "Showing this branch: click for every branch", cx => { this.all = !this.all; this.refresh(cx, true); }, { on: this.all }),
+        iconButton(t, "graph-refresh", ICON("goto"), "Reload", cx => this.refresh(cx, true)),
+        iconButton(t, "graph-close", "mods/workspace-chrome/x.svg", "Close", () => run("layout.hide", { id: "side" }))]))
+      .when(this.changes > 0, e => e.child(div().px(4).pb(8).flex_none().child(cardRow(t, "graph-changes").cursor_pointer().p(12).tooltip("Show the uncommitted changes")
         .on_click(() => { run("layout.select", { stack: "panel-body", child: "changes" }); run("layout.show", { id: "panel" }); })
-        .child(div().size(10).rounded(5).border_2().border_color(t.blocked))
-        .child(div().flex_1().text_size(12).child("Uncommitted changes"))
-        .child(div().px(6).h(17).rounded(9).flex().items_center().bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).child(String(this.changes)))))
+        .child(h_flex().gap(11).items_center().child(tile(t, svg("mods/changes/changes.svg").size(17).text_color(t.working), 34, t.canvas))
+          .child(v_flex().flex_1().min_w(0).child(div().text_size(13.5).font_semibold().child("Uncommitted changes")).child(div().text_size(12).text_color(t.muted).child("Not in a commit yet")))
+          .child(count(t, this.changes, "working"))))))
       .child(div().flex_1().min_h(0).relative()
         .child(v_virtual_list("graph-rows", items.length, heights, i => items[i].key,
           range => items.slice(range.start, range.end).map(it => it.sub ? this.fileRow(it, t) : this.row(it.c, t)))
@@ -264,9 +254,8 @@ export default class GitGraph extends View {
           })
           .track_scroll(this.scroll).size_full())
         .child(Scrollbar.vertical("graph-rows").viewport_from_layout().absolute().inset_0())
-        .when(!items.length, e => e.child(v_flex().absolute().inset_0().items_center().justify_center().gap(8).p(20)
-          .child(svg(ICON("graph")).size(28).text_color(t.dim))
-          .child(div().text_size(12.5).text_color(t.dim).child(this.error ?? this.note ?? (this.loading || this.resolving ? "Loading the history…" : "No commits to show"))))))
-      .when(Boolean(this.note && items.length), e => e.child(div().px(14).py(5).flex_none().text_size(10.5).text_color(t.dim).border_t(1).border_color(t.border).child(this.note)));
+        .when(!items.length, e => e.child(div().absolute().inset_0().px(4).child(waiting ? boneRows(t, "graph-loading", 7, { tiles: false, height: 50, fill: "#00000000" })
+          : empty(t, ICON("graph"), this.error ? "No history here" : "No commits yet", this.error ?? this.note ?? "Commits show up here as you make them.")))))
+      .when(Boolean(this.note && items.length), e => e.child(div().px(16).py(6).flex_none().text_size(12).text_color(t.dim).child(this.note)));
   }
 }
