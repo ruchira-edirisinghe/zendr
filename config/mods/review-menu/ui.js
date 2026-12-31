@@ -1,0 +1,161 @@
+// Zendr's look, shared by its mods: one charcoal surface, large plain titles, dark wells
+// for typing, outlined cards that fill blue when picked, white for the main button.
+// The master copy is config/ui/ui.js; scripts/sync_ui.py copies it into each mod
+// (a mod can't import another's files).
+import { div, svg, image } from "gpui-kit";
+import { v_flex, h_flex, Input } from "gpui-base";
+import { shared } from "herdr";
+
+// Corners: a card, a control inside one, a small mark.
+export const CARD = 14, CONTROL = 10, MARK = 8;
+
+// The named session and space colours (mods/session-color), as hexes.
+export const HUES = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+export const hue = (c) => (c ? HUES[c] ?? (String(c).startsWith("#") ? c : null) : null);
+
+// Settings → Features: each on unless turned off.
+export const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
+
+export function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = find(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function since(ms) {
+  const m = Math.floor(Math.max(0, Date.now() - ms) / 60000);
+  return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+}
+
+// How things arrive: up a little and in, each a moment after the one before.
+export const arrive = (el, i = 0, from = 10) => el.relative()
+  .enter("opacity", { duration: 200, delay: Math.min(i, 10) * 28 })
+  .enter("top", { from, duration: 260, delay: Math.min(i, 10) * 28 });
+
+export const heading = (t, text, size = 20) => div().flex_none().text_size(size).font_bold().text_color(t.foreground).child(text);
+
+// Big words to switch between: the one you're on is white, the others grey.
+// items: [{ id, label, count? }]
+export function textTabs(t, id, items, on, pick, size = 20, gap = 20) {
+  return h_flex().gap(gap).items_end().flex_none().children(items.map((it) => h_flex().id(`${id}-${it.id}`).role("tab").aria_selected(it.id === on)
+    .gap(6).items_center().flex_none().cursor_pointer().text_size(size).font_bold()
+    .text_color(it.id === on ? t.foreground : t.dim + "b0").hover((s) => s.text_color(it.id === on ? t.foreground : t.muted))
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => { pick(it.id, cx); cx.notify(); })
+    .child(it.label)
+    .when(Boolean(it.count), (el) => el.child(count(t, it.count, it.tone)))));
+}
+
+// A number beside a word. tone: a theme colour name when it matters ("blocked").
+export const count = (t, n, tone) => div().flex_none().min_w(20).h(20).px(6).rounded(10).flex().items_center().justify_center()
+  .bg(tone ? t[tone] : t.raised).text_size(11.5).font_semibold().text_color(tone ? "#0b0b0d" : t.muted).child(n > 99 ? "99+" : String(n));
+
+// Where you type: a dark well. `extra` goes at its end (a shortcut, a clear button).
+export function well(t, id, input, { icon = "mods/workspace-chrome/search.svg", focused = false, height = 40, size = 13.5, extra = null } = {}) {
+  return h_flex().id(id).w_full().min_w(0).h(height).px(13).gap(10).items_center().rounded(CONTROL).bg(t.background)
+    .border_1().border_color(focused ? t.accent : t.background)
+    .cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .when(Boolean(icon), (el) => el.child(svg(icon).size(16).flex_none().text_color(t.dim)))
+    .child(div().flex_1().min_w(0).child(Input.new(input).h_full().text_size(size).text_color(t.foreground)))
+    .when(Boolean(extra), (el) => el.child(extra));
+}
+
+// A card you pick. on: blue (it washes in) with near-black text; else an outline on the surface.
+export const card = (t, id, on = false) => v_flex().id(id).relative().rounded(CARD).border_1().cursor_pointer()
+  .border_color(on ? t.accent : t.border).text_color(on ? t.accent_foreground : t.foreground)
+  .child(div().id(`${id}-fill`).absolute().inset_0().rounded(CARD - 1).bg(t.accent).opacity(on ? 1 : 0).transition("opacity", 160))
+  .when(!on, (el) => el.hover((s) => s.bg(t.hover).border_color(t.input)));
+
+// A filled card in a stack. on: lighter, with a blue edge.
+export const row = (t, id, on = false) => v_flex().id(id).relative().w_full().flex_none().rounded(CARD).border_1()
+  .bg(on ? t.selected : t.raised).border_color(on ? t.accent : t.raised)
+  .when(!on, (el) => el.hover((s) => s.bg(t.selected)));
+
+// A square holding an icon or a letter.
+export const tile = (t, inner, size = 36, fill = null) => h_flex().size(size).flex_none().rounded(Math.round(size * 0.28)).items_center().justify_center()
+  .bg(fill ?? t.background).child(inner);
+export const pic = (t, program, size = 18) => program?.icon
+  ? (program.tint ? svg(program.icon).size(size).flex_none().text_color(t.foreground) : image(program.icon).w(size).h(size).flex_none())
+  : svg("mods/workspace-chrome/terminal.svg").size(size - 1).flex_none().text_color(t.muted);
+
+// Small choices in a line; the picked one is white. items: [{ id, label, icon?, tip? }]
+export const chips = (t, id, items, on, pick, height = 34) => h_flex().gap(6).w_full().min_w(0).children(items.map((it) => {
+  const picked = it.id === on;
+  return h_flex().id(`${id}-${it.id}`).flex_1().min_w(0).h(height).px(8).gap(6).items_center().justify_center().rounded(CONTROL).border_1().cursor_pointer()
+    .text_size(12.5).font_semibold().bg(picked ? t.solid : "#00000000").border_color(picked ? t.solid : t.input).text_color(picked ? t.solid_foreground : t.foreground)
+    .when(!picked, (el) => el.hover((s) => s.bg(t.hover)))
+    .when(Boolean(it.tip), (el) => el.tooltip(it.tip))
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => { cx.stop_propagation(); pick(it.id, cx); cx.notify(); })
+    .when(Boolean(it.icon), (el) => el.child(svg(it.icon).size(14).flex_none()))
+    .child(div().min_w(0).truncate().child(it.label));
+}));
+
+// The one main button of a place: white, the full width unless told otherwise.
+export const primary = (t, id, label, fn, { height = 42, off = false, icon = null, busy = false } = {}) => h_flex().id(id).role("button").h(height).px(18).gap(8).items_center().justify_center().rounded(CONTROL)
+  .text_size(14).font_semibold().bg(off ? t.selected : t.solid).text_color(off ? t.dim : t.solid_foreground)
+  .when(!off && !busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.9)).active((s) => s.opacity(0.78)))
+  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+  .on_click((_e, cx) => { cx.stop_propagation(); if (!off && !busy) { fn(cx); cx.notify(); } })
+  .when(busy, (el) => el.child(spinner(t, 15, t.solid_foreground)))
+  .when(!busy && Boolean(icon), (el) => el.child(svg(icon).size(16)))
+  .child(label);
+
+export const outline = (t, id, label, fn, { height = 34, icon = null, tip = null, tone = null } = {}) => h_flex().id(id).role("button").h(height).px(13).gap(7).flex_none().items_center().justify_center().rounded(CONTROL)
+  .border_1().border_color(tone ? t[tone] + "80" : t.input).text_size(12.5).font_semibold().text_color(tone ? t[tone] : t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+  .when(Boolean(tip), (el) => el.tooltip(tip))
+  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+  .on_click((_e, cx) => { cx.stop_propagation(); fn(cx); cx.notify(); })
+  .when(Boolean(icon), (el) => el.child(svg(icon).size(14)))
+  .when(Boolean(label), (el) => el.child(label));
+
+export const iconButton = (t, id, icon, tip, fn, { size = 34, glyph = 17, on = false } = {}) => h_flex().id(id).role("button").size(size).flex_none().items_center().justify_center().rounded(CONTROL)
+  .cursor_pointer().bg(on ? t.selected : "#00000000").text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+  .when(Boolean(tip), (el) => el.tooltip(tip))
+  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+  .on_click((_e, cx) => { cx.stop_propagation(); fn(cx); cx.notify(); })
+  .child(svg(icon).size(glyph));
+
+export const spinner = (t, size = 13, color = null) => svg("mods/workspace-chrome/spinner.svg").size(size).flex_none().text_color(color ?? t.working).spin(900);
+
+// What something is doing: always a word, never a colour alone.
+export const WORDS = { working: "Working", blocked: "Needs you", done: "Done", idle: "Idle" };
+export function state(t, status, size = 12) {
+  if (!WORDS[status]) return null;
+  return h_flex().flex_none().gap(5).items_center().text_size(size).font_medium().text_color(status === "idle" ? t.dim : t[status])
+    .child(status === "working" ? spinner(t, size) : div().size(7).rounded(4).bg(status === "idle" ? t.dim : t[status]).when(status === "blocked", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1400 })))
+    .child(WORDS[status]);
+}
+
+// A name and its value, as on a receipt.
+export const fact = (t, name, value, color = null) => h_flex().gap(12).items_center().text_size(12.5)
+  .child(div().flex_none().text_color(t.muted).child(name)).child(div().flex_1())
+  .child(typeof value === "string" ? div().min_w(0).truncate().text_color(color ?? t.foreground).child(value) : value);
+
+// Stand-ins for what's still loading: soft bars that breathe, one after the other.
+export const bone = (t, id, w, h, i = 0, round = 6) => div().id(id).h(h).rounded(round).bg(t.foreground + "1c").flex_none()
+  .when(typeof w === "number", (el) => el.w(w)).when(w === "full", (el) => el.w_full())
+  .loop("opacity", { from: 0.35, to: 1, period: 1300 + i * 90 });
+export const boneRows = (t, id, n, { tiles = true, height = 58, fill = null } = {}) => v_flex().id(id).w_full().gap(8).children(Array.from({ length: n }, (_, i) =>
+  h_flex().w_full().h(height).px(12).gap(12).items_center().rounded(CARD).bg(fill ?? t.raised)
+    .when(tiles, (el) => el.child(bone(t, `${id}-t${i}`, 34, 34, i, 10)))
+    .child(v_flex().flex_1().gap(8).child(bone(t, `${id}-a${i}`, 90 + ((i * 47) % 70), 10, i)).child(bone(t, `${id}-b${i}`, 130 + ((i * 31) % 60), 8, i)))));
+
+// Nothing here yet: what it's for, and how to start.
+export const empty = (t, icon, title, text, action = null) => v_flex().w_full().px(18).py(28).gap(8).items_center()
+  .child(tile(t, svg(icon).size(20).text_color(t.muted), 44))
+  .child(div().mt(4).text_size(14.5).font_semibold().text_color(t.foreground).child(title))
+  .child(div().text_size(12.5).line_height("18px").text_color(t.muted).text_center().child(text))
+  .when(Boolean(action), (el) => el.child(div().mt(6).child(action)));
+
+// A panel's top: its name in large type, a line under it, its buttons.
+export const panelHead = (t, title, note, buttons = []) => h_flex().flex_none().pl(16).pr(10).pt(12).pb(10).gap(4).items_center()
+  .child(v_flex().flex_1().min_w(0).gap(1).child(heading(t, title)).when(Boolean(note), (el) => el.child(div().truncate().text_size(12).text_color(t.dim).child(note))))
+  .children(buttons);
+export const section = (t, label, extra = null) => h_flex().px(4).pt(16).pb(8).gap(7).items_center().text_size(13).font_semibold().text_color(t.muted).child(label).when(Boolean(extra), (el) => el.child(extra));
+// The sheet at a panel's foot.
+export const sheet = (t, id) => v_flex().id(id).w_full().flex_none().bg(t.raised).rounded_t(18).px(14).pt(10).pb(14).gap(12);
+export const grip = (t) => div().w(38).h(4).rounded(2).bg(t.input).mx_auto().flex_none();

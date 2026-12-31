@@ -7,18 +7,13 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, layout, shared } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, layout, shared, focused } from "herdr";
+import { find as findNode } from "./ui.js";
 
 // A tab's session: its agent's terminal, else its first.
 // Settings → Features.
 const features = () => shared("zendr.features") ?? {};
 const leadTerminal = (tab) => (panes().find((p) => p.tab === tab && p.program?.agent) ?? panes().find((p) => p.tab === tab && p.terminal))?.terminal;
-
-function findNode(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) { const found = findNode(child, id); if (found) return found; }
-  return null;
-}
 
 // The layout's work blocks a tab's menu shows or hides; the last one shown stays.
 const VIEWS = [["explorer", "file explorer", "panel-left"], ["code", "code reviewer", "file-text"], ["main", "terminal", "terminal"]];
@@ -65,6 +60,7 @@ function items(p, git) {
               ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
               ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
               ["Zoom", "pane.zoom", { pane: tg.pane }],
+              ...(term ? [[panes().find((x) => x.pane === tg.pane)?.read_only ? "Allow typing again" : "Make it read only", "terminal.read_only", { terminal: term.address }]] : []),
             ]
           : []),
         ...(term
@@ -78,12 +74,35 @@ function items(p, git) {
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
       ];
     }
+    // The toolbar's More: what the window can do, then what this terminal can.
+    case "more": {
+      const f = focused(), pane = panes().find((x) => x.pane === f?.pane), on = (id) => features()[id] !== false;
+      const several = panes().filter((x) => x.tab === tg.id && x.terminal).length > 1;
+      return [
+        ...(on("overview") ? [["Overview", "review-tabs.overview", {}]] : []),
+        ...(on("command_search") ? [["Command history", "review-tabs.command-search", {}]] : []),
+        ...(on("ai_command") ? [["Ask AI for a command", "review-tabs.ask-ai", {}]] : []),
+        ...(on("launch_configs") ? [["Saved setups", "review-tabs.launch", {}]] : []),
+        ...(on("arrange") ? [["Arrange the window", "layout.arrange", {}]] : []),
+        ...(pane?.terminal ? [
+          ["Split right", "pane.split", { direction: "right" }],
+          ["Split down", "pane.split", { direction: "down" }],
+          ...(on("grab") ? [["Grab a link or path", "review-tabs.grab", {}]] : []),
+          ["Save output to a file", "review-tabs.save-output", {}],
+          ...(several || pane.broadcast ? [[pane.broadcast ? "Stop typing everywhere" : "Type in every pane", "tab.broadcast", {}]] : []),
+          [pane.read_only ? "Allow typing again" : "Make it read only", "terminal.read_only", { terminal: pane.terminal }],
+        ] : []),
+        ["Keyboard shortcuts", "app.help", {}],
+        ["Settings", "app.settings", {}],
+      ];
+    }
     case "tab":
       return [
         ...viewItems(),
         ["Rename", "tab.rename", { id: tg.id }],
         ...(leadTerminal(tg.id) && features().session_colors !== false ? [["Colour…", "color", { kind: "agent", id: leadTerminal(tg.id), name: spaces().flatMap((s) => s.tabs).find((c) => c.id === tg.id)?.name }]] : []),
         ["New tab", "tab.new", { space: tg.space }],
+        ...(panes().filter((x) => x.tab === tg.id && x.terminal).length > 1 ? [[panes().some((x) => x.tab === tg.id && x.broadcast) ? "Stop typing everywhere" : "Type in every pane", "tab.broadcast", { id: tg.id }]] : []),
         ["Close", "tab.close", { id: tg.id }],
       ];
     case "space":
@@ -111,6 +130,8 @@ function items(p, git) {
 
 function menuIcon(command, args) {
   if (command === "layout.show" || command === "layout.hide") return `mods/workspace-chrome/${command === "layout.hide" ? "minus" : (VIEWS.find(([id]) => id === args?.id)?.[2] ?? "square")}.svg`;
+  const own = { "review-tabs.overview": "layers", "review-tabs.command-search": "clock", "review-tabs.ask-ai": "smile", "review-tabs.launch": "archive", "layout.arrange": "panel-left", "review-tabs.grab": "square-pen", "review-tabs.save-output": "file-text", "tab.broadcast": "server", "terminal.read_only": "pin", "app.settings": "settings", "app.help": "terminal" }[command];
+  if (own) return `mods/workspace-chrome/${own}.svg`;
   if (command === "color") return "mods/session-color/palette.svg";
   if (command === "icon") return "mods/space-icon/smile.svg";
   if (command === "space.terminal") return "mods/workspace-chrome/terminal.svg";
@@ -173,9 +194,9 @@ export default class Menu extends View {
       .track_focus(this.handle)
       .w_full()
       .min_h(0)
-      .p(5)
+      .p(6)
       .bg(t.popover)
-      .text_size(12.8)
+      .text_size(13.5)
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
@@ -187,22 +208,22 @@ export default class Menu extends View {
       .children(
         list.map((it, i) =>
           v_flex()
-            .when(i > 0 && (it[1].endsWith(".close") || it[1] === "tab.rename" || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+            .when(i > 0 && (it[1].endsWith(".close") || it[1] === "tab.rename" || it[1] === "app.help" || (props()?.tab === "more" && it[0] === "Split right") || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(10).my(5).h(1).bg(t.border)))
             .child(h_flex()
             .id(`mi-${i}`)
-            .h(31)
-            .px(8)
-            .gap(9)
-            .rounded(7)
+            .h(35)
+            .px(10)
+            .gap(11)
+            .rounded(9)
             .items_center()
             .justify_between()
             .text_color(t.foreground)
             .when(i === this.at, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => this.choose(i, cx))
-            .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
-            .child(div().flex_1().child(it[0]))
-            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
+            .child(svg(menuIcon(it[1], it[2])).size(16).flex_none().text_color(t.muted))
+            .child(div().flex_1().truncate().child(it[0]))
+            .child(div().flex_none().text_size(11.5).text_color(t.dim).child(shortcut(it[1], it[2])))),
         ),
       );
   }

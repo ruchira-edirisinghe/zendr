@@ -7,7 +7,12 @@
     "ctrl-shift-space": "review-tabs.ask-ai",
     "ctrl-shift-j": "review-tabs.launch",
     "alt-space": "review-tabs.search",
-    "ctrl-f": "review-tabs.code-search"
+    "ctrl-f": "review-tabs.code-search",
+    "ctrl-shift-h": "review-tabs.overview",
+    "ctrl-shift-g": "review-tabs.grab",
+    "ctrl-shift-s": "review-tabs.save-output",
+    "ctrl-shift-alt-b": "review-tabs.broadcast",
+    "ctrl-shift-alt-r": "review-tabs.read-only"
   },
   "input": {
     "ctrl-f": "review-tabs.code-search"

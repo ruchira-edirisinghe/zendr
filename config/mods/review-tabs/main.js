@@ -4,13 +4,13 @@
 // Like cmux, it also keeps a notification inbox: each time an agent needs you or finishes it
 // goes into shared("inbox.log"); the bell shows the unread count and opens the inbox mod.
 // Commands (keys.json): review-tabs.inbox, review-tabs.jump-unread, review-tabs.color (colour this session).
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, agents, terminals, hc, notify, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, nextCommand, appHome, readTextFile, focused } from "herdr";
+import { spaces, panes, agents, terminals, hc, notify, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, nextCommand, appHome, home, readTextFile, writeTextFile, focused } from "herdr";
+import { CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
 
 // A session's own colour (mods/session-color), by terminal address.
-const SESSION_HEX = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
-const ownColor = (address) => { const c = (shared("zendr.features") ?? {}).session_colors !== false && address && (shared("agent.colors") ?? {})[address]; return c ? SESSION_HEX[c] ?? (c.startsWith("#") ? c : null) : null; };
+const ownColor = (address) => (feature("session_colors") && address ? hue((shared("agent.colors") ?? {})[address]) : null);
 // Settings → Notifications (settings.json `notifications`), read here for every mod.
 const prefs = () => shared("notify.prefs") ?? {};
 const keep = () => Number(prefs().keep) || 200;
@@ -36,9 +36,6 @@ function jumpUnread() {
     run("pane.focus", { terminal: entry.terminal });
   }
 }
-
-// Settings → Features (settings.json `features`): each on unless turned off.
-const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
 
 // Search (mods/search): everything (Alt+Space) or the code (Ctrl+F). Pressing the same
 // key again while it's open closes it.
@@ -68,6 +65,38 @@ function openCommands(mode) {
     props: { mode, terminal: f?.terminal ?? null, cwd: f?.cwd ?? null, shell, where: tab ? label(tab, pane) : null } });
 }
 
+// The overview (mods/overview): every session as a card, over the whole window. The same
+// key closes it.
+function toggleOverview(view) {
+  if (!feature("overview")) return;
+  const open = shared("overview.open");
+  if (open?.id) { closeOverlay(open.id); setShared("overview.open", null); return; }
+  openOverlay({ mod: "overview", kind: "window", frame: "none", at: { x: 0, y: 0 }, width: 1, height: 1, props: { view } });
+}
+
+// The focused terminal's links, paths and ids (mods/grab).
+function openGrab() {
+  const terminal = focused()?.terminal;
+  if (terminal && feature("grab")) openOverlay({ mod: "grab", kind: "popup", at: "top", offset: 72, width: 620, height: 420, props: { terminal } });
+}
+
+// Everything the focused terminal has printed, as a text file in Downloads.
+async function saveOutput() {
+  const f = focused(), terminal = f?.terminal;
+  if (!terminal) return;
+  const r = await hc(["read", terminal, "--lines", "100000"]).catch(() => null);
+  if (r?.code !== 0) { notify({ title: "Couldn't read the terminal", body: r?.stderr ?? "", level: "error" }); return; }
+  const tab = spaces().flatMap(s => s.tabs).find(c => c.id === f.tab), pane = panes().find(p => p.terminal === terminal);
+  const name = (tab ? label(tab, pane) : "terminal").replace(/[^\p{L}\p{N}._ -]+/gu, "").trim().slice(0, 40) || "terminal";
+  const d = new Date(), two = n => String(n).padStart(2, "0");
+  const file = `${home().replace(/\\/g, "/")}/Downloads/${name} ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.txt`;
+  try { await writeTextFile(file, r.stdout.trimEnd() + "\n", null); notify({ title: "Output saved", body: file, level: "info" }); }
+  catch (e) { notify({ title: "Couldn't save the output", body: String(e?.message ?? e), level: "error" }); }
+}
+
+// How long, in the words you'd say.
+const spell = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
+
 // Colour the focused session (mods/session-color).
 function pickFocusedColor() {
   const f = focused(), address = f?.agent ?? f?.terminal;
@@ -75,15 +104,6 @@ function pickFocusedColor() {
   const tab = spaces().flatMap(s => s.tabs).find(c => c.id === f.tab);
   const lead = panes().find(p => p.tab === f.tab && p.program?.agent) ?? panes().find(p => p.tab === f.tab);
   openOverlay({ mod: "session-color", kind: "popup", width: 268, props: { kind: "agent", id: address, name: tab ? label(tab, lead) : null } });
-}
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
 }
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -107,7 +127,9 @@ export default class Tabs extends View {
     this.pressed = null;
     try { const saved = JSON.parse(localStorage.getItem("inbox") ?? "[]"); if (Array.isArray(saved) && !shared("inbox.log")) setShared("inbox.log", saved); } catch {}
     this.statuses = null;
-    cx.timer.every(500, () => { this.record(); this.bridge(); });
+    setShared("overview.open", null); // one left open when the app last closed
+    this.running = new Map(); // terminal -> { name, at }: a command in front of its shell
+    cx.timer.every(500, () => { this.record(); this.commands(); this.bridge(); });
     this.loadPrefs(cx);
     cx.timer.every(1500, cx => this.loadPrefs(cx));
     this.titles = {}; // terminal -> the bridge title last given to its tab
@@ -118,6 +140,11 @@ export default class Tabs extends View {
         if (command === "inbox") openInbox();
         else if (command === "hub") { if (feature("hub")) toggleSide("hub"); }
         else if (command === "graph") { if (feature("graph")) toggleSide("graph"); }
+        else if (command === "overview") toggleOverview();
+        else if (command === "grab") openGrab();
+        else if (command === "save-output") saveOutput();
+        else if (command === "broadcast") run("tab.broadcast");
+        else if (command === "read-only") run("terminal.read_only");
         else if (command === "jump-unread") jumpUnread();
         else if (command === "color") pickFocusedColor();
         else if (command === "command-search") openCommands("history");
@@ -180,6 +207,9 @@ export default class Tabs extends View {
     // Agents live in the Sessions list, under their spaces, unless the separate list is turned on.
     const list = find(layout(), "agents"), separate = f?.agents_list === true;
     if (list && Boolean(list.hidden) === separate) run(separate ? "layout.show" : "layout.hide", { id: "agents" });
+    // The line along the bottom (machine, branch, agents) only when asked for.
+    const bar = find(layout(), "status");
+    if (bar && Boolean(bar.hidden) === (f?.status_bar === true)) run(f?.status_bar === true ? "layout.show" : "layout.hide", { id: "status" });
     cx.notify();
   }
 
@@ -211,6 +241,31 @@ export default class Tabs extends View {
     if (changed) setShared("inbox.log", log);
     // Saved for the next start, whoever changed it (the inbox marks read and clears too).
     if (log !== this.savedLog) { this.savedLog = log; try { localStorage.setItem("inbox", JSON.stringify(log)); } catch {} }
+  }
+
+  // A command that ran a while (Settings → Notifications: 20 s unless changed) and is done
+  // while you were looking elsewhere is a notification too.
+  commands() {
+    const now = Date.now(), seen = new Set(), least = (Number(prefs().command?.after) || 20) * 1000;
+    for (const p of panes()) {
+      if (!p.terminal) continue;
+      seen.add(p.terminal);
+      const was = this.running.get(p.terminal), program = p.program;
+      if (program && !program.shell && !program.agent) {
+        if (!was || was.name !== program.name) this.running.set(p.terminal, { name: program.name, at: now });
+        continue;
+      }
+      if (!was) continue;
+      this.running.delete(p.terminal);
+      const took = now - was.at, looking = p.focused && window()?.active !== false;
+      if (!program?.shell || took < least || looking || prefs().command?.on === false) continue;
+      const s = spaces().find(x => (x.tabs ?? []).some(c => c.id === p.tab));
+      const entry = { id: `command-${now}-${seq++}`, at: now, kind: "command", space: s?.id, space_name: s?.name, tab: p.tab, terminal: p.terminal,
+        app: was.name, status: "done", title: `${was.name} finished`, body: `After ${spell(took)}`, read: false };
+      setShared("inbox.log", [entry, ...(shared("inbox.log") ?? [])].slice(0, keep()));
+      notify({ title: entry.title, body: [s?.name, entry.body].filter(Boolean).join(" · "), level: "info", kind: "command", action: { name: "agent.focus", args: { terminal: p.terminal } } });
+    }
+    for (const id of this.running.keys()) if (!seen.has(id)) this.running.delete(id);
   }
 
   // Requests from Claude Code's session-bridge mod, which runs inside a terminal and talks
@@ -328,34 +383,30 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, label, action, tip) => div().id(id).when(Boolean(tip), el => el.tooltip(tip)).size(32).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .on_mouse_down("left", stop).on_click(action).child(label);
     const item = (c, i) => {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
-      const program = lead?.program;
       const name = label(c, lead);
       const tint = ownColor(lead?.terminal);
-      return h_flex().id(`tab-${c.id}`).h(34).px(12).gap(8).rounded(8).items_center().flex_none().text_size(13.5)
+      return h_flex().id(`tab-${c.id}`).role("tab").aria_selected(c.active).h(38).px(11).gap(8).rounded(CONTROL).items_center().flex_none().cursor_pointer().text_size(16).font_bold()
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
-        // A tab whose agent needs you lights up in the attention colour, as in cmux.
-        .border(1).border_color(c.status === "blocked" ? t.blocked : c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .when(!tint, el => el.hover(s => s.bg(t.hover)))
-        // The session's colour tints the whole tab; the selected one is stronger and outlined.
-        .when(Boolean(tint), el => el.bg(tint + (c.active ? "42" : "1c")).hover(s => s.bg(tint + (c.active ? "4d" : "2e")))
-          .when(c.active && c.status !== "blocked", el => el.border_color(tint + "cc")))
+        .text_color(c.active ? t.foreground : t.dim + "c0").hover(s => s.bg(t.hover).when(!c.active, el => el.text_color(t.muted)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
           if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "review-menu", kind: "popup", width: 220, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(16).text_color(t.muted) : image(program.icon).size(16)))
-        .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
-        .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(13))));
+        .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "review-menu", kind: "popup", width: 236, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .when(Boolean(tint), el => el.child(div().size(9).flex_none().rounded(3).bg(tint).opacity(c.active ? 1 : 0.7)))
+        .when(c.status === "working", el => el.child(spinner(t, 13)))
+        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(8).flex_none().rounded(4).bg(t[c.status])
+          .when(c.status === "blocked", d => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }))))
+        .child(div().max_w(200).truncate().child(name))
+        .when(Boolean(c.zoomed), el => el.child(svg("mods/review-pane/zoom.svg").size(13).flex_none().text_color(t.dim)))
+        .when(c.active, el => el.child(div().id(`close-${c.id}`).size(20).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Close (its terminal ends)").on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
@@ -375,54 +426,53 @@ export default class Tabs extends View {
     const side = find(root, "side");
     const sideOn = (child) => Boolean(side && !side.hidden && side.active === child);
     const viewOn = (id) => { const n = find(root, id); return Boolean(n && !n.hidden); };
-    const compact = (this.barWidth ?? 2000) < 1360;
-    const toggle = (id, icon, label, on, tip, action, extra) => h_flex().id(`tb-${id}`).h(32).px(10).gap(7).flex_none().items_center().rounded(8)
-      .text_size(13).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted).border_1().border_color(on ? t.border : t.chrome)
-      .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_mouse_down("left", stop)
-      .on_click(() => action()).child(svg(icon).size(16)).when(!compact, el => el.child(label)).when(Boolean(extra), el => el.child(extra));
+    // The panels, in one dark well: the ones showing are white, and say their name when there's room.
+    const roomy = (this.barWidth ?? 2000) > 1180;
+    const toggle = (id, icon, label, on, tip, action, extra) => h_flex().id(`tb-${id}`).role("button").aria_selected(on).h(32).min_w(36).px(on && roomy ? 11 : 9).gap(7).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
+      .text_size(12.5).font_semibold().bg(on ? t.solid : "#00000000").text_color(on ? t.solid_foreground : t.muted)
+      .when(!on, el => el.hover(s => s.bg(t.hover).text_color(t.foreground))).tooltip(tip).on_mouse_down("left", stop)
+      .on_click(() => action()).child(svg(icon).size(16)).when(on && roomy, el => el.child(label)).when(Boolean(extra), el => el.child(extra));
     const panelButton = (id, label, icon) => {
       const on = Boolean(panel && !panel.hidden && body?.active === id);
-      return toggle(`panel-${id}`, icon, label, on, `Show or hide the ${label} panel`, () => {
+      return toggle(`panel-${id}`, icon, label, on, `${label}: show or hide`, () => {
         if (on) run("layout.hide", { id: panel.id });
         else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: panel.id }); }
       });
     };
-    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+    const more = () => openOverlay({ mod: "review-menu", kind: "popup", width: 268, props: { tab: "more", target: { id: selected, space: space?.id } } });
+    const windowButton = (id, icon, action, danger = false) => div().id(id).w(42).h(34).flex_none().flex().items_center().justify_center().rounded(8).text_color(t.muted)
+      .hover(s => danger ? s.bg("#e5484d").text_color("#ffffff") : s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).on_click(action).child(icon);
+    return h_flex().size_full().min_w(0).pr(8).pl(w?.platform === "macos" ? lightsPadding : 4).gap(4).items_center()
       .on_size_change((size, cx) => { const w = size.width / (settings().zoom || 1); if (Math.abs(w - (this.barWidth ?? 0)) > 1) { this.barWidth = w; cx.notify(); } })
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
+      .child(h_flex().id("tab-scroll").flex_initial().min_w(0).h_full().items_center().gap(4).overflow_x_scroll().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
-      .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(16), () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }), "New tab or terminal (Ctrl+Shift+T)"))
-      .when(feature("split_buttons"), el => el
-        .child(button("split-right", svg("mods/review-file/icons/split.svg").size(16), () => run("pane.split", { direction: "right" }), "New terminal to the right (Ctrl+Shift+O)"))
-        .child(button("split-down", svg("mods/review-file/icons/split-down.svg").size(16), () => run("pane.split", { direction: "down" }), "New terminal below (Ctrl+Shift+E)")))
-      .when(feature("arrange"), el => el.child(button("arrange", svg("mods/review-file/icons/arrange.svg").size(16), () => run("layout.arrange"), "Arrange blocks: drag panels to new places (Esc when done)")))
-      // The toolbar: every panel is a labelled toggle, lit while it's showing.
-      .child(div().w(1).h(22).mx(6).flex_none().bg(t.border))
-      .when(feature("command_search") || feature("ai_command"), el => el.child(toggle("commands", "mods/commands/workflow.svg", "Commands", false,
-        "Command search: history, workflows and Ask AI (Ctrl+Shift+R)", () => openCommands(feature("command_search") ? "history" : "ai"))))
-      .when(feature("code_view") && Boolean(find(root, "explorer")), el => el.child(toggle("explorer", "mods/workspace-chrome/panel-left.svg", "Explorer", viewOn("explorer"),
-        "Show or hide the file explorer", () => run("layout.toggle", { id: "explorer" }))))
-      .when(feature("code_view") && Boolean(find(root, "code")), el => el.child(toggle("code", "mods/workspace-chrome/file-text.svg", "Code", viewOn("code"),
-        "Show or hide the code reviewer", () => run("layout.toggle", { id: "code" }))))
-      .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-      .when(feature("graph") && Boolean(find(root, "graph")), el => el.child(toggle("graph", "mods/review-file/icons/graph.svg", "Graph", sideOn("graph"),
-        "Source control graph: commits and branches", () => toggleSide("graph"))))
-      .when(feature("hub") && Boolean(find(root, "side")), el => el.child(toggle("hub", "mods/hub/users.svg", "Hub", sideOn("hub"),
-        "The coordinator, every agent and their messages", () => toggleSide("hub"))))
-      .when(feature("bell"), el => el.child(toggle("bell", "mods/review-tabs/bell.svg", "Notifications", sideOn("notifications"),
-        unread ? `${unread} unread (Ctrl+Shift+I)` : "Notifications (Ctrl+Shift+I)", () => toggleSide("notifications"),
-        // Settings → Notifications: a number, a dot, or nothing; a moon while do not disturb is on.
-        h_flex().gap(4).items_center()
-          .when(unread > 0 && badge === "count", el => el.child(div().min_w(16).h(16).px(4).rounded(8).bg(t.blocked).flex().items_center().justify_center()
-            .text_size(10).font_semibold().text_color(t.background).child(unread > 99 ? "99+" : String(unread))))
-          .when(unread > 0 && badge === "dot", el => el.child(div().size(7).rounded(4).bg(t.blocked)))
-          .when(quiet, el => el.child(svg("mods/inbox/moon.svg").size(12).text_color(t.working))))))
-      .child(div().w(1).h(22).mx(6).flex_none().bg(t.border))
-      .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/review-tabs/win-min.svg").size(17) : "−", () => run("window.minimize")))
-        .child(button("maximize", w.platform === "windows" ? svg(`mods/review-tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(17) : "□", () => run("window.maximize")))
-        .child(button("close-window", w.platform === "windows" ? svg("mods/review-tabs/win-close.svg").size(17) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
+      .child(iconButton(t, "tab-new", "mods/workspace-chrome/plus.svg", "New tab or terminal (Ctrl+Shift+T)", () => openOverlay({ mod: "new-menu", kind: "popup", width: 260, height: 512 })))
+      .child(div().flex_1())
+      .when(feature("split_buttons"), el => el.child(iconButton(t, "split-right", "mods/review-file/icons/split.svg", "New terminal to the right (Ctrl+Shift+O)", () => run("pane.split", { direction: "right" }))))
+      .child(iconButton(t, "more", "mods/review-tabs/more.svg", "More: overview, commands, split, type everywhere…", more))
+      .child(h_flex().flex_none().h(38).p(3).mx(4).gap(2).items_center().rounded(11).bg(t.background)
+        .when(feature("code_view") && Boolean(find(root, "explorer")), el => el.child(toggle("explorer", "mods/workspace-chrome/folder.svg", "Files", viewOn("explorer"),
+          "Files: show or hide the explorer", () => run("layout.toggle", { id: "explorer" }))))
+        .when(feature("code_view") && Boolean(find(root, "code")), el => el.child(toggle("code", "mods/workspace-chrome/file-text.svg", "Code", viewOn("code"),
+          "Code: show or hide the editor", () => run("layout.toggle", { id: "code" }))))
+        .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+        .when(feature("graph") && Boolean(find(root, "graph")), el => el.child(toggle("graph", "mods/review-file/icons/graph.svg", "Graph", sideOn("graph"),
+          "Graph: commits and branches", () => toggleSide("graph"))))
+        .when(feature("hub") && Boolean(find(root, "side")), el => el.child(toggle("hub", "mods/hub/users.svg", "Hub", sideOn("hub"),
+          "Hub: the coordinator, every agent and their messages", () => toggleSide("hub"))))
+        .when(feature("bell"), el => el.child(toggle("bell", "mods/review-tabs/bell.svg", "Alerts", sideOn("notifications"),
+          unread ? `${unread} unread (Ctrl+Shift+I)` : "Notifications (Ctrl+Shift+I)", () => toggleSide("notifications"),
+          // Settings → Notifications: a number, a dot, or nothing; a moon while do not disturb is on.
+          (unread > 0 && badge !== "none") || quiet ? h_flex().gap(4).items_center()
+            .when(unread > 0 && badge === "count", el => el.child(div().min_w(17).h(17).px(4).rounded(9).bg(t.blocked).flex().items_center().justify_center()
+              .text_size(10.5).font_bold().text_color("#0b0b0d").child(unread > 99 ? "99+" : String(unread))))
+            .when(unread > 0 && badge === "dot", el => el.child(div().size(7).rounded(4).bg(t.blocked)))
+            .when(quiet, el => el.child(svg("mods/inbox/moon.svg").size(12).text_color(t.working))) : null))))
+      .when(w?.buttons, el => el.child(windowButton("minimize", w.platform === "windows" ? svg("mods/review-tabs/win-min.svg").size(17) : "−", () => run("window.minimize")))
+        .child(windowButton("maximize", w.platform === "windows" ? svg(`mods/review-tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(17) : "□", () => run("window.maximize")))
+        .child(windowButton("close-window", w.platform === "windows" ? svg("mods/review-tabs/win-close.svg").size(17) : svg("mods/pane/close.svg").size(13), () => run("window.close"), true)));
   }
 }
