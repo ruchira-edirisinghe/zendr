@@ -5,9 +5,10 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, theme, run, spaces, layout, updates, knownAgents, shared, setShared, openOverlay, window } from "herdr";
-import { CARD, chips, claudeArgv, claudeLaunch, find, iconButton, primary, sheet } from "./ui.js";
+import { CARD, claudeArgv, claudeLaunch, find, iconButton, primary, sheet } from "./ui.js";
 
-const OPEN = 236, CLAUDE = 336, FOLDED = 92, RAIL = 122;
+const OPEN = 236, CLAUDE = 346, FOLDED = 92, RAIL = 122;
+const PURPLE = "#8b7cf6";
 const KNOWN = "new-menu.agents"; // what each machine last answered, shared with the + menu
 
 export default class StartSheet extends View {
@@ -78,6 +79,19 @@ export default class StartSheet extends View {
     const agentIcon = usual && (usual.tint ? svg(usual.icon).size(24).text_color(t.foreground) : image(usual.icon).size(24));
     const go = primary(t, "sheet-start", picked ? `Start ${picked.name}` : space ? "New terminal" : "New space", () => this.start(picked));
     const how = claudeLaunch(), set = (change) => setShared("claude.launch", { ...how, ...change });
+    // Two questions, two looks. Whose Claude: one joined switch, purple. Whether it asks: two
+    // separate choices with a mark each, green (it asks) and amber (it doesn't).
+    const half = (id, label, tip, on, fn) => h_flex().id(id).role("button").flex_1().min_w(0).h(28).items_center().justify_center().rounded(8).cursor_pointer().tooltip(tip)
+      .bg(on ? PURPLE : "#00000000").when(!on, (el) => el.hover((s) => s.bg(t.hover))).text_size(12.5).font_semibold().text_color(on ? "#ffffff" : t.muted).on_click(fn).child(div().truncate().child(label));
+    const account = h_flex().id("sheet-which").p(3).gap(3).rounded(CARD - 3).bg(t.canvas).border_1().border_color(PURPLE + "55")
+      .child(half("sheet-own", "Claude", "Your own Claude account (claude)", !how.team, () => set({ team: false })))
+      .child(half("sheet-team", "TeamClaude", this.team ? "Through TeamClaude (tclaude)" : "tclaude isn't on this computer", Boolean(how.team), () => set({ team: true })));
+    const choice = (id, mark, label, tip, tint, on, fn) => h_flex().id(id).role("button").flex_1().min_w(0).h(32).gap(6).items_center().justify_center().rounded(16).border_1().cursor_pointer().tooltip(tip)
+      .bg(on ? tint + "26" : "#00000000").border_color(on ? tint : t.input + "88").when(!on, (el) => el.hover((s) => s.bg(t.hover))).on_click(fn)
+      .child(svg(`mods/start-sheet/${mark}.svg`).size(14).text_color(on ? tint : t.dim)).child(div().truncate().text_size(12).font_medium().text_color(on ? tint : t.muted).child(label));
+    const asks = h_flex().id("sheet-asks").gap(7)
+      .child(choice("sheet-ask", "shield", "Asks first", "Asks before it changes files or runs commands", t.done, !how.skip, () => set({ skip: false })))
+      .child(choice("sheet-skip", "zap", "Skip asking", "--dangerously-skip-permissions: it never asks. Only for folders you'd trust it with.", t.working, Boolean(how.skip), () => set({ skip: true })));
     const command = claude ? claudeArgv(["claude"], { machine: space?.machine }).join(" ") : null;
     // Only where there's no room for the whole box: it opens over the list's share, and closes again.
     const more = iconButton(t, "sheet-more", `mods/workspace-chrome/${small ? "layers" : "chevron-down"}.svg`, small ? "Choose what to start" : "Close the choices", () => { this.opened = small; }, { size: 32 });
@@ -95,10 +109,8 @@ export default class StartSheet extends View {
           .when(Boolean(usual), (el) => el.child(tile("sheet-agent", agentIcon, usual.name.replace(/ Code$/, ""), Boolean(picked), () => choose(usual.key), null, () => this.start(usual))))
           .child(tile("sheet-all", svg("mods/workspace-chrome/layers.svg").size(24).text_color(t.foreground), "See all", false, menu, installed.length > 1 ? installed.length : null)))
         .when(claude, (el) => el.child(v_flex().gap(7)
-          .when(this.team || how.team, (el) => el.child(chips(t, "sheet-which", [{ id: "claude", label: "Claude", tip: "Your own Claude account (claude)" }, { id: "team", label: "TeamClaude", tip: this.team ? "Through TeamClaude (tclaude)" : "tclaude isn't on this computer" }],
-            how.team ? "team" : "claude", (id) => set({ team: id === "team" }), 30)))
-          .child(chips(t, "sheet-asks", [{ id: "ask", label: "Normal", tip: "Asks before it changes files or runs commands" }, { id: "skip", label: "Skip asking", tip: "--dangerously-skip-permissions: it never asks. Only for folders you'd trust it with." }],
-            how.skip ? "skip" : "ask", (id) => set({ skip: id === "skip" }), 30))
+          .when(this.team || how.team, (el) => el.child(account))
+          .child(asks)
           .child(div().truncate().px(2).font_family("JetBrains Mono").text_size(10.5).text_color(how.skip ? t.working : t.dim).child(command))))
         .child(go));
   }
