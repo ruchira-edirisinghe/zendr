@@ -20,6 +20,14 @@ export function hc(args: string[]): Promise<ExecResult>;
 export function home(): string;
 /** The app's folder (`~/.config/herdr-app`, or `$HERDR_APP_HOME`): settings.json, keys.json, layouts/. */
 export function appHome(): string;
+/** Claude Code's folder: `$CLAUDE_CONFIG_DIR` when set, else `~/.claude`. */
+export function claudeHome(): string;
+/** Claude Code's session-bridge folder: `$CLAUDE_SESSION_BRIDGE_DIR`, else `session-bridge`
+ *  in `claudeHome()` (or `~/.claude/session-bridge` while only that one exists). */
+export function sessionBridgeDir(): string;
+/** What the last `remote.pair` returned (the pairing link, its QR code, the addresses) while
+ *  the phone server is on. Settings only; null for every other mod. */
+export function phonePairing(): any;
 /** True while `herdr-app check` loads this mod: `init()` runs for real there
  *  (exec and writeTextFile included), so guard process side effects. */
 export function checking(): boolean;
@@ -243,6 +251,10 @@ export interface PaneInfo {
   zoomed: boolean;
   /** The app's top-center grip can rearrange this pane. False when zoomed or alone. */
   movable: boolean;
+  /** Nothing typed in this window reaches it (`terminal.read_only`). Missing for mod panes. */
+  read_only?: boolean;
+  /** Its tab types into every pane at once (`tab.broadcast`). Missing for mod panes. */
+  broadcast?: boolean;
   /** History scroll for a terminal pane's attached view; null for mod panes / alt-screen. Live. */
   scroll?: PaneScroll | null;
   /** Solid program background as #rrggbb under an opted-in header, including
