@@ -7,10 +7,11 @@
 //    the file at that line in the code view.
 // Tab switches between the two; ↑/↓ move; Esc closes.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, InputState, ScrollHandle } from "gpui-base";
 import { readdir, readFile } from "fs/promises";
 import { props, closeOverlay, run, exec, theme, shared, setShared, spaces, panes, focused, layout, commands, keys, appHome, settings } from "herdr";
 import { fileIcon } from "./lang.js";
+import { CONTROL, WORDS, bone, empty, pic, spinner, state, textTabs, tile, well } from "./ui.js";
 
 const ICON = (name) => `mods/review-file/icons/${name}.svg`;
 const MAX_FILES = 40000;
@@ -36,7 +37,13 @@ const FEATURES = [
   "Editing", "File-type icons", "Language detection", "Ctrl + mouse wheel zoom", "VS Code extensions", "Shortcut hints",
   "Always show pane buttons", "Command search", "Workflows", "Ask AI for a command", "Launch configurations",
 ];
-const STATUS = { blocked: ["Needs you", "blocked"], working: ["Working", "working"], done: ["Done", "done"] };
+// What a session is called: the name you gave, else its agent's live title, else its program.
+function nameOf(p, tab) {
+  if (tab.named && tab.name !== p?.program?.name) return tab.name;
+  const live = (p?.title ?? "").replace(/^(?:\[ [!.] \] |[^\p{L}\p{N}\p{Ps}\p{Pi}~/])+/u, "").trim();
+  if (live && live !== p.terminal && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live !== p.program?.name) return live;
+  return p?.program?.name || tab.name;
+}
 
 // Every query word in the text, in any order; earlier, word-start and tighter matches rank higher.
 function score(text, words) {
@@ -180,11 +187,12 @@ export default class Search extends View {
     const groups = { session: [], file: [], command: [], setting: [], note: [] };
     const sessionCount = spaces().reduce((n, s) => n + s.tabs.length, 0);
     for (const s of spaces()) for (const tab of s.tabs) {
-      const agentNames = panes().filter((p) => p.tab === tab.id).map((p) => p.program?.name ?? "").join(" ");
-      const sc = score(`${tab.name} ${s.name} ${agentNames} ${tab.status ?? ""}`, words);
+      const here = panes().filter((p) => p.tab === tab.id), lead = here.find((p) => p.program?.agent) ?? here.find((p) => p.terminal);
+      const agentNames = here.map((p) => p.program?.name ?? "").join(" "), title = nameOf(lead, tab);
+      const sc = score(`${title} ${tab.name} ${s.name} ${agentNames} ${tab.status ?? ""}`, words);
       if (sc < 0) continue;
       const urgent = tab.status === "blocked" ? 5 : tab.status === "done" ? 2 : 0;
-      groups.session.push({ kind: "session", score: sc + urgent, title: tab.name, detail: s.name + (s.machine ? ` · ${s.machine}` : ""), status: tab.status, tab: tab.id });
+      groups.session.push({ kind: "session", score: sc + urgent, title, detail: s.name + (s.machine ? ` · ${s.machine}` : ""), status: tab.status, program: lead?.program, tab: tab.id });
     }
     if (words.length) {
       for (const path of this.files) {
@@ -352,10 +360,11 @@ export default class Search extends View {
       .child(div().truncate().child(trimmed.slice(s + len)));
   }
 
+  // A small switch beside the box: white when on.
   chip(t, id, label, on, tip, action) {
-    return div().id(id).h(24).px(8).flex().items_center().rounded(6).text_size(11.5).cursor_pointer().tooltip(tip)
-      .border_1().border_color(on ? t.accent : t.border).bg(on ? t.accent + "22" : t.popover).text_color(on ? t.foreground : t.muted)
-      .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    return h_flex().id(id).role("button").aria_selected(on).h(30).px(10).flex_none().items_center().rounded(CONTROL).text_size(12.5).font_semibold().cursor_pointer().tooltip(tip)
+      .border_1().border_color(on ? t.solid : t.input).bg(on ? t.solid : "#00000000").text_color(on ? t.solid_foreground : t.muted)
+      .when(!on, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground))).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => action(cx)).child(label);
   }
 
@@ -367,13 +376,13 @@ export default class Search extends View {
     let n = -1;
     const fileName = this.current?.path ? baseName(this.current.path) : null;
     const row = (it, i) => {
-      if (it.head) return div().h(26).flex_none().px(12).pt(8).text_size(10.5).font_semibold().text_color(t.dim).child(it.head.toUpperCase());
+      if (it.head) return div().flex_none().px(12).pt(14).pb(6).text_size(13).font_semibold().text_color(t.muted).child(it.head);
       const idx = ++n, on = idx === this.at;
-      const base = h_flex().id(`srch-${i}`).w_full().flex_none().px(10).gap(10).items_center().rounded(7).cursor_pointer()
-        .when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+      const base = h_flex().id(`srch-${i}`).w_full().flex_none().px(12).gap(12).items_center().rounded(CONTROL + 2).cursor_pointer()
+        .when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(on ? t.selected : t.hover))
         .on_click((_e, cx) => this.pick(it, cx));
       if (it.kind === "match") {
-        return base.h(26).pl(34).font_family(mono).text_size(12)
+        return base.h(30).pl(38).font_family(mono).text_size(12.5)
           .child(div().w(42).flex_none().text_color(t.dim).child(String(it.line)))
           .child(div().flex_1().min_w(0).text_color(t.muted).child(this.highlight(it.text, t)));
       }
@@ -384,21 +393,20 @@ export default class Search extends View {
       else if (it.kind === "setting") glyph = ICON("gear");
       else if (it.kind === "note") glyph = "mods/review-tabs/bell.svg";
       else if (it.kind === "code") { glyph = ICON("search"); color = t.accent; }
-      const status = STATUS[it.status];
-      return base.h(it.kind === "codefile" ? 30 : 36)
-        .child(svg(glyph).size(15).flex_none().text_color(color))
-        .child(h_flex().flex_1().min_w(0).gap(8).items_center()
-          .child(div().flex_none().max_w(340).truncate().text_size(13).text_color(t.foreground).when(it.kind === "codefile", (el) => el.font_semibold()).child(it.title))
-          .when(Boolean(it.detail), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(it.detail))))
-        .when(Boolean(status), (el) => el.child(div().flex_none().h(18).px(7).rounded(9).flex().items_center().text_size(10.5)
-          .bg((t[status[1]] ?? t.accent) + "22").text_color(t[status[1]] ?? t.accent).child(status[0])));
+      return base.h(it.kind === "codefile" ? 36 : 44)
+        .child(it.kind === "codefile" ? svg(glyph).size(16).flex_none().text_color(color) : tile(t, it.kind === "session" ? pic(t, it.program, 16) : svg(glyph).size(15).text_color(color), 30))
+        .child(h_flex().flex_1().min_w(0).gap(9).items_center()
+          .child(div().flex_none().max_w(340).truncate().text_size(14).font_medium().text_color(t.foreground).when(it.kind === "codefile", (el) => el.font_semibold()).child(it.title))
+          .when(Boolean(it.detail), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(it.detail))))
+        .when(Boolean(WORDS[it.status]), (el) => el.child(state(t, it.status)))
+        .when(on, (el) => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(13).flex_none().text_color(t.dim)));
     };
     const codeInfo = this.mode !== "code" ? null
       : this.code.busy ? "Searching…"
       : this.code.note ? this.code.note
       : this.code.rows.length ? `${this.code.count}${this.code.more ? "+" : ""} matches in ${this.code.files} file${this.code.files === 1 ? "" : "s"}${this.code.more ? " (showing the first)" : ""}`
       : this.root ? `In ${baseName(this.root) || this.root}${this.isGit ? "" : ` · ${this.repos?.length ?? 0} repos`}${this.scope === "file" && fileName ? ` · ${fileName}` : ""}` : "Open a terminal or a file in a folder to search its code.";
-    return v_flex().id("search").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("search").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => {
         if (e.key === "escape") this.close();
         else if (e.key === "down") this.move(1, list, cx);
@@ -413,36 +421,29 @@ export default class Search extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      // Modes
-      .child(h_flex().h(42).flex_none().px(10).gap(4).items_center().border_b(1).border_color(t.border)
-        .children([["all", "Everything", "search", "Alt+Space"], ["code", "Code", "code", "Ctrl+F"]].map(([m, label, ic, key]) => {
-          const on = this.mode === m;
-          return h_flex().id(`srch-mode-${m}`).h(28).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(12)
-            .bg(on ? t.selected : t.popover).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => this.setMode(m, cx))
-            .child(svg(ICON(ic)).size(13)).child(label).child(div().text_size(10.5).text_color(t.dim).child(key));
-        }))
+      // What to search: everything, or the code
+      .child(h_flex().flex_none().px(20).pt(18).pb(12).gap(8).items_center()
+        .child(textTabs(t, "srch-mode", [{ id: "all", label: "Everything" }, { id: "code", label: "Code" }], this.mode, (m, cx) => this.setMode(m, cx)))
         .child(div().flex_1())
         .when(this.mode === "code", (el) => el
           .when(Boolean(fileName), (el) => el
-            .child(this.chip(t, "srch-scope-repo", "Whole repo", this.scope === "repo", "Search every file in the repo", (cx) => { this.scope = "repo"; this.runCode(cx); cx.notify(); }))
-            .child(this.chip(t, "srch-scope-file", "This file", this.scope === "file", `Search only ${fileName}`, (cx) => { this.scope = "file"; this.runCode(cx); cx.notify(); })))
+            .child(this.chip(t, "srch-scope-file", "This file", this.scope === "file", `Search only ${fileName}`, (cx) => { this.scope = this.scope === "file" ? "repo" : "file"; this.runCode(cx); cx.notify(); })))
           .child(this.chip(t, "srch-case", "Aa", this.matchCase, "Match case (Alt+C)", (cx) => { this.matchCase = !this.matchCase; this.runCode(cx); cx.notify(); }))
           .child(this.chip(t, "srch-regex", ".*", this.regex, "Regular expression (Alt+R)", (cx) => { this.regex = !this.regex; this.runCode(cx); cx.notify(); }))))
       // Box
-      .child(h_flex().flex_none().px(12).py(10).gap(8).items_center()
-        .child(svg(ICON(this.mode === "code" ? "code" : "search")).size(15).text_color(t.dim))
-        .child(div().flex_1().min_w(0).h(32).px(9).flex().items_center().rounded(8).bg(t.background).border_1().border_color(t.accent)
-          .child(Input.new(this.input).h_full().text_size(13.5).text_color(t.foreground))))
-      .when(Boolean(codeInfo), (el) => el.child(div().px(16).pb(6).text_size(11.5).text_color(this.code.note && this.mode === "code" ? t.muted : t.dim).child(codeInfo)))
+      .child(div().flex_none().px(16).pb(8)
+        .child(well(t, "srch-box", this.input, { focused: true, height: 44, size: 15, icon: ICON(this.mode === "code" ? "code" : "search"), extra: this.code.busy && this.mode === "code" ? spinner(t, 15) : null })))
+      .when(Boolean(codeInfo), (el) => el.child(div().px(20).pb(6).text_size(12.5).text_color(this.code.note && this.mode === "code" ? t.muted : t.dim).child(codeInfo)))
       // Results
-      .child(v_flex().id("srch-list").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.scroll).px(6).pb(6)
+      .child(v_flex().id("srch-list").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.scroll).px(10).pb(6)
+        .when(this.mode === "code" && this.code.busy && !this.code.rows.length, (el) => el.children(Array.from({ length: 7 }, (_, i) => h_flex().h(32).px(12).gap(14).items_center()
+          .child(bone(t, `srch-b${i}`, 22, 9, i)).child(bone(t, `srch-c${i}`, 180 + (i * 73) % 220, 9, i)))))
         .children(list.map(row))
-        .when(!list.length && this.mode === "all", (el) => el.child(div().p(20).text_color(t.dim)
-          .child(this.query.trim() ? "Nothing matches." : "Type to search your sessions, the repo's files, commands and settings."))))
+        .when(!list.length && this.mode === "all", (el) => el.child(empty(t, ICON("search"), this.query.trim() ? "Nothing matches" : "Search everything",
+          this.query.trim() ? "Try fewer or other words, or search the code with Tab." : "Type to search your sessions, files, commands and settings."))))
       // Footer
-      .child(h_flex().h(30).flex_none().px(14).gap(14).items_center().border_t(1).border_color(t.border).text_size(10.5).text_color(t.dim)
-        .child("↑↓ move").child("Enter: open").child("Tab: " + (this.mode === "code" ? "search everything" : "search code")).child(div().flex_1())
+      .child(h_flex().h(38).flex_none().px(20).gap(16).items_center().text_size(12).text_color(t.dim)
+        .child("↑↓ Move").child("Enter Open").child("Tab " + (this.mode === "code" ? "Everything" : "Code")).child(div().flex_1())
         .child(this.root ? baseName(this.root) : ""));
   }
 }

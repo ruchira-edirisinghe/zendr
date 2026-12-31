@@ -7,8 +7,9 @@
 // props { mode: "history" | "workflows" | "ai", terminal, cwd, shell }.
 // Settings → Features turns each part off (command_search, workflows, ai_command).
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, closeOverlay, run, hc, exec, home, appHome, readTextFile, writeTextFile, theme, shared, window, settings } from "herdr";
+import { CONTROL, bone, empty, iconButton, outline, spinner, textTabs, well } from "./ui.js";
 
 const icon = (name) => `mods/commands/${name}.svg`;
 const MAX_HISTORY = 3000;
@@ -201,10 +202,7 @@ export default class Commands extends View {
   }
 
   smallButton(t, id, name, label, tip, fn) {
-    return h_flex().id(id).h(24).px(7).gap(5).flex_none().items_center().rounded(6).text_size(11).text_color(t.muted)
-      .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
-      .on_click((_e, cx) => { cx.stop_propagation(); fn(cx); cx.notify(); })
-      .child(svg(icon(name)).size(12)).when(Boolean(label), (el) => el.child(label));
+    return label ? outline(t, id, label, fn, { height: 28, icon: icon(name), tip }) : iconButton(t, id, icon(name), tip, fn, { size: 28, glyph: 14 });
   }
 
   render(cx) {
@@ -214,11 +212,12 @@ export default class Commands extends View {
     const modes = MODES.filter(([m]) => (m === "ai" ? feature("ai_command") : m === "workflows" ? feature("workflows") && feature("command_search") : feature("command_search")));
     const list = this.filling ? [] : this.items();
     this.at = Math.min(this.at, Math.max(0, list.length - 1));
-    const empty = this.mode === "ai"
-      ? (this.asking ? "Asking Claude Code…" : "Describe what you want to do, then press Enter.")
-      : this.mode === "workflows" ? (this.workflows === null ? "Loading…" : "No workflows match.") : (this.history.length ? "Nothing in your history matches." : "No shell history found yet.");
+    const nothing = this.mode === "ai" ? ["sparkles", "Say what you want to do", "Claude Code writes the command. You check it before it runs."]
+      : this.mode === "workflows" ? ["save", "No workflow matches", "Save a command from your history as a workflow, or add one with Edit."]
+      : this.history.length ? ["history", "Nothing matches", "Try fewer or other words."] : ["history", "No history yet", "Commands you run in a shell show up here."];
+    const waiting = this.asking || (this.mode === "workflows" && this.workflows === null);
 
-    return v_flex().id("commands").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("commands").track_focus(this.handle).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => {
         const k = e.keystroke;
         if (e.key === "escape") { if (this.filling) { this.filling = null; this.input.set_value(this.query); } else this.close(); }
@@ -231,41 +230,34 @@ export default class Commands extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      // Modes
-      .child(h_flex().h(44).flex_none().px(10).gap(4).items_center().border_b(1).border_color(t.border)
-        .children(modes.map(([m, label, ic]) => {
-          const on = this.mode === m;
-          return h_flex().id(`cmd-mode-${m}`).h(28).px(10).gap(6).items_center().rounded(7).cursor_pointer().text_size(12)
-            .bg(on ? t.selected : t.popover).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => this.setMode(m, cx))
-            .child(svg(icon(ic)).size(13)).child(label);
-        }))
+      // Where commands come from
+      .child(h_flex().flex_none().pl(20).pr(14).pt(18).pb(12).gap(8).items_center()
+        .child(textTabs(t, "cmd-mode", modes.map(([m, label]) => ({ id: m, label })), this.mode, (m, cx) => this.setMode(m, cx)))
         .child(div().flex_1())
         .when(this.mode === "workflows", (el) => el.child(this.smallButton(t, "cmd-edit", "edit", "Edit", "Open workflows.json to add, rename or remove workflows", (cx) => this.editWorkflows(cx)))))
       // Search
-      .child(h_flex().flex_none().px(12).py(10).gap(8).items_center()
-        .child(svg(icon(this.filling ? "edit" : this.mode === "ai" ? "sparkles" : "history")).size(14).text_color(this.filling ? t.accent : t.dim))
-        .child(div().flex_1().min_w(0).h(30).px(8).flex().items_center().rounded(7).bg(t.background).border_1().border_color(t.accent)
-          .child(Input.new(this.input).h_full().text_size(13).text_color(t.foreground))))
-      .when(Boolean(this.filling), (el) => el.child(div().px(14).pb(8).text_size(11.5).text_color(t.muted)
+      .child(div().flex_none().px(16).pb(8)
+        .child(well(t, "cmd-box", this.input, { focused: true, height: 44, size: 15, icon: icon(this.filling ? "edit" : this.mode === "ai" ? "sparkles" : "history"), extra: this.asking ? spinner(t, 15) : null })))
+      .when(Boolean(this.filling), (el) => el.child(div().px(20).pb(8).text_size(12.5).text_color(t.muted)
         .child(`${this.filling.item.name ?? this.filling.item.command}: ${this.filling.i + 1} of ${this.filling.names.length}. Enter for the next, Esc to go back.`)))
-      .when(Boolean(this.note), (el) => el.child(div().px(14).pb(8).text_size(11.5).text_color(t.muted).child(this.note)))
+      .when(Boolean(this.note), (el) => el.child(div().px(20).pb(8).text_size(12.5).text_color(t.muted).child(this.note)))
       // List
-      .child(v_flex().id("cmd-list").flex_1().min_h(0).overflow_y_scroll().px(6).pb(6)
-        .children(list.map((it, i) => h_flex().id(`cmd-${i}`).w_full().flex_none().px(10).py(7).gap(10).items_center().rounded(7).cursor_pointer()
-          .when(i === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+      .child(v_flex().id("cmd-list").flex_1().min_h(0).overflow_y_scroll().px(10).pb(6).gap(2)
+        .when(waiting, (el) => el.children(Array.from({ length: this.asking ? 3 : 5 }, (_, i) => h_flex().h(42).px(12).items_center().child(bone(t, `cmd-b${i}`, 200 + (i * 91) % 240, 11, i)))))
+        .children(list.map((it, i) => h_flex().id(`cmd-${i}`).w_full().flex_none().min_h(42).px(12).py(it.name ? 9 : 6).gap(10).items_center().rounded(CONTROL + 2).cursor_pointer()
+          .when(i === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(i === this.at ? t.selected : t.hover))
           .on_click((_e, cx) => this.pick(it, false, cx))
-          .child(v_flex().flex_1().min_w(0).gap(2)
-            .when(Boolean(it.name), (el) => el.child(div().truncate().font_semibold().child(it.name)))
-            .child(div().truncate().font_family(settings().font_family ?? "JetBrains Mono").text_size(12).text_color(it.name ? t.muted : t.foreground).child(it.command)))
+          .child(v_flex().flex_1().min_w(0).gap(3)
+            .when(Boolean(it.name), (el) => el.child(div().truncate().text_size(14).font_semibold().child(it.name)))
+            .child(div().truncate().font_family(settings().font_family ?? "JetBrains Mono").text_size(12.5).text_color(it.name ? t.muted : t.foreground).child(it.command)))
           .when(i === this.at, (el) => el
             .when(this.mode !== "workflows" && feature("workflows"), (el) => el.child(this.smallButton(t, `cmd-save-${i}`, "save", null, "Save as a workflow", (cx) => this.saveAsWorkflow(it, cx))))
             .child(this.smallButton(t, `cmd-paste-${i}`, "paste", "Paste", "Paste into the terminal to check first (Enter)", (cx) => this.pick(it, false, cx)))
             .child(this.smallButton(t, `cmd-run-${i}`, "play", "Run", "Run it now (Ctrl+Enter)", (cx) => this.pick(it, true, cx))))))
-        .when(!list.length && !this.filling, (el) => el.child(div().p(20).text_color(t.dim).child(empty))))
+        .when(!list.length && !this.filling && !waiting, (el) => el.child(empty(t, icon(nothing[0]), nothing[1], nothing[2]))))
       // Footer
-      .child(h_flex().h(30).flex_none().px(14).gap(14).items_center().border_t(1).border_color(t.border).text_size(10.5).text_color(t.dim)
-        .child("Enter: paste to check").child("Ctrl+Enter: run").child("Tab: History / Workflows / Ask AI").child(div().flex_1())
-        .child(p.terminal ? `into ${p.where ?? p.terminal}` : "no terminal focused"));
+      .child(h_flex().h(38).flex_none().px(20).gap(16).items_center().text_size(12).text_color(t.dim)
+        .child("Enter Paste to check").child("Ctrl+Enter Run").child("Tab Next list").child(div().flex_1())
+        .child(div().min_w(0).truncate().child(p.terminal ? `Into ${p.where ?? p.terminal}` : "No terminal in focus")));
   }
 }
