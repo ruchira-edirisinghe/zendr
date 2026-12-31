@@ -311,7 +311,7 @@ export default class Spaces extends View {
   // Click goes there; right-click colours it; dragging it places it beside another.
   session(w, tab, lead, agent, t, multi = false, i = 0) {
     const address = lead?.terminal ?? null;
-    const status = agent?.status ?? (multi ? lead?.status : null) ?? tab.status ?? null;
+    const status = agent?.status ?? (multi ? lead?.status : tab.status) ?? null;
     const on = w.active && tab.active && (!multi || Boolean(lead?.focused));
     const tint = address ? sessionColor(address, w.id) : null;
     const name = multi ? paneName(lead) : sessionName(tab, lead);
