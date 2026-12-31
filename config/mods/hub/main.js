@@ -13,7 +13,8 @@ import { agents, terminals, spaces, focused, run, home, sessionBridgeDir, exec, 
 import { hue, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive, replyChips } from "./ui.js";
 
 // Who the hub sends as: the person at the keyboard.
-const ME = { id: "hub", name: "ruchira", role: "human" };
+const ME = { id: "hub", name: "user", role: "human" };
+const mine = (from) => from?.id === ME.id || from?.name === ME.name;
 const STALE_MS = 30000;
 const FEED_MAX = 150;
 const COORDINATOR = "coordinator";
@@ -230,7 +231,7 @@ export default class Hub extends View {
         .when(!this.feed.length, el => el.child(div().px(4).text_size(12.5).text_color(t.dim).child("What sessions say to each other shows up here.")))
         .children(this.feed.slice(-40).map(e => v_flex().w_full().flex_none().px(8).py(8).gap(3).rounded(10).hover(s => s.bg(t.hover))
           .child(h_flex().gap(6).items_center().text_size(12)
-            .child(div().font_semibold().text_color(e.from?.name === ME.name ? t.accent : t.foreground).child(e.from?.name === ME.name ? "You" : e.from?.name ?? "?"))
+            .child(div().font_semibold().text_color(mine(e.from) ? t.accent : t.foreground).child(mine(e.from) ? "You" : e.from?.name ?? "?"))
             .child(div().text_color(t.dim).child("to"))
             .child(div().min_w(0).truncate().text_color(t.muted).child((e.to ?? []).join(", ")))
             .child(div().flex_1())
