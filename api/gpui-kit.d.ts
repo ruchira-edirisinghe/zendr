@@ -1249,6 +1249,13 @@ declare module "gpui-kit" {
     /** Springs later target changes entirely in native GPUI code. */
     spring<Self extends Element>(this: Self, property: import("gpui-shell").MotionProperty, policy?: import("gpui-shell").SpringPolicy): Self;
     /**
+     * How the element comes in, once, when it first shows (and again after it
+     * has been away): from `from` (default 0) to its own value, over `duration`
+     * ms (default 200) after `delay`. Give it a stable `id`, so a row that moves
+     * isn't new. Skipped with reduced motion. Stands beside `transition`.
+     */
+    enter<Self extends Element>(this: Self, property: import("gpui-shell").MotionProperty, policy?: number | import("gpui-shell").EnterPolicy): Self;
+    /**
      * Shows each string in turn as this element's text, `ms` apart, forever: a
      * spinner. Runs natively (render never runs for it) and only while drawn;
      * every view shares one clock. `ms` at least 16.
@@ -21595,6 +21602,8 @@ declare module "gpui-base" {
     blur(): void;
     /** Wraps long lines instead of scrolling sideways, keeping the text and selection. */
     set_soft_wrap(wrap: boolean): void;
+    /** HERDR: highlights the text as another language (a syntax name such as "rust" or a file extension), keeping the text and undo history. */
+    set_language(language: string): void;
     /** Frees the state; it can't be read or drawn afterwards. Not a blur. */
     release(): boolean;
   }
@@ -22173,6 +22182,16 @@ declare module "gpui-shell" {
     duration: number;
     /** Delay in milliseconds. */
     delay?: number;
+    easing?: MotionEasing;
+  }
+  export interface EnterPolicy {
+    /** Where it comes from; default 0. */
+    from?: number;
+    /** Milliseconds; default 200. */
+    duration?: number;
+    /** Milliseconds to wait first; default 0. */
+    delay?: number;
+    /** Default ease-out. */
     easing?: MotionEasing;
   }
   export interface LoopPolicy {
