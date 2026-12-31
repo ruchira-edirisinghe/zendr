@@ -176,6 +176,20 @@ export const panelHead = (t, title, note, buttons = []) => h_flex().flex_none().
   .child(v_flex().flex_1().min_w(0).gap(1).child(heading(t, title)).when(Boolean(note), (el) => el.child(div().truncate().text_size(12).text_color(t.dim).child(note))))
   .children(buttons);
 export const section = (t, label, extra = null) => h_flex().px(4).pt(16).pb(8).gap(7).items_center().text_size(13).font_semibold().text_color(t.muted).child(label).when(Boolean(extra), (el) => el.child(extra));
-// The sheet at a panel's foot.
-export const sheet = (t, id) => v_flex().id(id).w_full().flex_none().bg(t.raised).rounded_t(18).px(14).pt(10).pb(14).gap(12);
-export const grip = (t) => div().w(38).h(4).rounded(2).bg(t.input).mx_auto().flex_none();
+// The box at a panel's foot. It stands clear of what's above it and of the edges.
+export const sheet = (t, id) => v_flex().id(id).w_full().flex_none().bg(t.raised).rounded(18).p(14).gap(12);
+
+export const toggle = (t, id, on, fn) => div().id(id).role("switch").aria_selected(on).relative().w(42).h(24).flex_none().rounded(12).cursor_pointer().bg(on ? t.accent : t.input)
+  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+  .on_click((_e, cx) => { cx.stop_propagation(); fn(!on, cx); cx.notify(); })
+  .child(div().id(`${id}-knob`).absolute().top(3).left(on ? 21 : 3).size(18).rounded(9).bg("#ffffff").transition("left", 160));
+
+// How Claude Code starts, as the New session box is set: through TeamClaude (`tclaude`) or as
+// itself, and with or without asking before it acts. `argv`: how it would start otherwise.
+export const claudeLaunch = () => shared("claude.launch") ?? {};
+export function claudeArgv(argv, { machine = null } = {}) {
+  if (!Array.isArray(argv) || !/(^|[\\/])claude(\.exe|\.cmd)?$/i.test(argv[0] ?? "")) return argv;
+  const { team, skip } = claudeLaunch();
+  // TeamClaude is this computer's: another machine starts plain Claude Code.
+  return [team && !machine ? "tclaude" : argv[0], ...argv.slice(1), ...(skip && !argv.includes("--dangerously-skip-permissions") ? ["--dangerously-skip-permissions"] : [])];
+}

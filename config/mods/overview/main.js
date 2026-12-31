@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, closeOverlay, openOverlay, run, theme, spaces, panes, agents, shared, setShared, settings, hc, exec, appHome, readTextFile, home } from "herdr";
-import { CARD, CONTROL, card, row, tile, pic, fact, state, since, textTabs, well, primary, iconButton, heading, sheet, grip, empty, boneRows, hue, arrive, feature, replyChips } from "./ui.js";
+import { CARD, CONTROL, card, row, tile, pic, fact, state, since, textTabs, well, primary, iconButton, heading, sheet, empty, boneRows, hue, arrive, feature, replyChips } from "./ui.js";
 
 const PANEL = 430, MIN_CARD = 218, GAP = 16, CARD_H = 136;
 const FILTERS = [["all", "Everything"], ["blocked", "Needs you"], ["working", "Working"], ["done", "Done"], ["idle", "Idle"], ["shell", "Terminals"]];
@@ -224,7 +224,7 @@ export default class Overview extends View {
       .child(v_flex().id("ov-chosen").flex_1().min_h(0).gap(9).overflow_y_scroll()
         .children(list.map((x, i) => this.chosenCard(t, x, i === 0)))
         .when(!list.length, (el) => el.child(empty(t, "mods/workspace-chrome/layers.svg", "Nothing picked", "Pick a card to see what it's doing. Pick several to write to all of them."))))
-      .child(sheet(t, "ov-sheet").p(20).pt(10).gap(14).child(grip(t))
+      .child(sheet(t, "ov-sheet").p(20).gap(14)
         .child(h_flex().items_center().gap(12)
           .child(v_flex().flex_1().min_w(0).gap(2).child(div().text_size(15).font_semibold().child(many ? "Write to all of them" : "Write to it"))
             .child(div().text_size(12.5).text_color(this.note ? (this.note.bad ? t.blocked : t.done) : t.muted).child(this.note?.text ?? (list.some((x) => !x.agent) ? "Terminals run it as a command" : "Sent with Enter")))))
