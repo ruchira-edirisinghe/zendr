@@ -14,6 +14,22 @@ use std::time::{Duration, Instant};
 const BIN: &str = env!("CARGO_BIN_EXE_herdr-core");
 
 #[test]
+fn resume_helper_checks_the_account_profile_and_keeps_the_pane_environment() {
+    let s = Session::new();
+    let profile = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+    let dir = profile.join(format!("hc-{}", s.name));
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("resume-1-0123456789abcdef0123456789abcdef.json");
+    let launch = json!({"argv": ["cmd.exe", "/d", "/c", "set USERPROFILE"], "cwd": s.root, "shell": []});
+    std::fs::write(&file, serde_json::to_vec(&launch).unwrap()).unwrap();
+    let override_profile = r"C:\hc fixture\pane profile";
+    let out = Command::new(BIN).args(["__resume"]).arg(&file).env("USERPROFILE", override_profile).output().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains(override_profile), "{out:?}");
+}
+
+#[test]
 fn via_runs_without_a_console_and_passes_the_remote_line_whole() {
     let s = Session::new();
     std::fs::create_dir_all(s.root.join("via dir")).unwrap();
@@ -512,6 +528,22 @@ fn new_terminals_refresh_windows_settings_without_losing_runtime_variables() {
 }
 
 #[test]
+fn an_implicit_windows_start_uses_the_user_environment() {
+    let s = Session::new();
+    let out = cmd(&s.name, &s.root)
+        .env("PATH", r"C:\Windows\System32;HC_STALE_PATH")
+        .env("HC_PROCESS_ONLY", "should-not-leak")
+        .args(["ls"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let (code, output) = s.out(&["exec", "cmd", "/d", "/c", "set"]);
+    assert_eq!(code, 0, "{output}");
+    assert!(!output.contains("HC_PROCESS_ONLY") && !output.contains("HC_STALE_PATH"), "{output}");
+    assert!(output.contains(&format!("HC_SESSION={}", s.name)), "{output}");
+}
+
+#[test]
 fn an_ssh_client_uses_an_existing_core_instead_of_starting_another() {
     let s = Session::new();
     let first = s.json(&["server", "start"]);
@@ -605,7 +637,7 @@ fn exec_returns_exact_bytes_and_ends_what_it_started_at_its_timeout() {
     let pid_file = s.root.join("exec-pid.txt");
     let child =
         s.file("exec.ps1", &format!("$PID | Out-File -Encoding ascii '{}'; Start-Sleep 60", pid_file.display()));
-    let (code, _) = s.out(&["exec", "--timeout", "5", "cmd", "/c", &format!("powershell -NoProfile -File {child}")]);
+    let (code, _) = s.out(&["exec", "--timeout", "5", "cmd", "/c", &format!("powershell -NoProfile -ExecutionPolicy Bypass -File {child}")]);
     assert_eq!(code, 124);
     let pid: u64 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
     wait_until("grandchild gone", || !alive(pid));
@@ -676,7 +708,7 @@ while ($true) {
 }
 "#,
     );
-    let t = s.bg(&["powershell", "-NoProfile", "-File", &agent]);
+    let t = s.bg(&["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &agent]);
     wait_until("idle", || s.json(&["get", &t])["status"]["state"] == "idle");
     let sent = s.json(&["send", &t, "hi", "--wait", "--timeout", "15"]);
     assert_eq!(sent["wait"]["status"], "done", "{sent}");
@@ -690,7 +722,7 @@ fn kill_ends_what_the_program_started_too() {
     let pid_file = s.root.join("pid.txt");
     let child =
         s.file("child.ps1", &format!("$PID | Out-File -Encoding ascii '{}'; Start-Sleep 60", pid_file.display()));
-    let t = s.bg(&["cmd", "/c", &format!("powershell -NoProfile -File {child}")]);
+    let t = s.bg(&["cmd", "/c", &format!("powershell -NoProfile -ExecutionPolicy Bypass -File {child}")]);
     wait_until("grandchild started", || std::fs::read_to_string(&pid_file).is_ok_and(|p| !p.trim().is_empty()));
     let pid: u64 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
     assert!(alive(pid));
@@ -735,7 +767,7 @@ fn planned_restarts_preserve_the_environment_for_new_terminals() {
             .unwrap();
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         assert_ne!(s.json(&["server", "status"])["pid"], before);
-        let (code, out) = s.out(&["run", "--timeout", "15", "powershell", "-NoProfile", "-File", &probe]);
+        let (code, out) = s.out(&["run", "--timeout", "15", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &probe]);
         assert_eq!(code, 0, "{out}");
         assert!(out.contains("ENV:|original|"), "{args:?}: {out}");
         let (directory, prefix) = herdr_core::platform::endpoints(&s.root);
@@ -744,7 +776,7 @@ fn planned_restarts_preserve_the_environment_for_new_terminals() {
             &stream,
             "terminal.run",
             json!({
-                "argv": ["powershell", "-NoProfile", "-File", probe],
+                "argv": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", probe],
                 "env": {"NO_COLOR": "1", "HC_SESSION_VALUE": "override"},
             }),
         )
@@ -759,11 +791,11 @@ fn planned_restarts_preserve_the_environment_for_new_terminals() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let (_, out) = s.out(&["run", "--timeout", "15", "powershell", "-NoProfile", "-File", &probe]);
+    let (_, out) = s.out(&["run", "--timeout", "15", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &probe]);
     assert!(out.contains("ENV:1|fresh|"), "a fresh start uses its caller's environment: {out}");
     let out = cmd_at(&exe, &s.name, &s.root).env_remove("NO_COLOR").args(["server", "restart"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let (_, out) = s.out(&["run", "--timeout", "15", "powershell", "-NoProfile", "-File", &probe]);
+    let (_, out) = s.out(&["run", "--timeout", "15", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &probe]);
     assert!(out.contains("ENV:1|fresh|"), "an intentional NO_COLOR survives restart: {out}");
 }
 
@@ -788,7 +820,7 @@ fn fresh_restart_uses_the_callers_environment_and_keeps_running_programs() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(s.json(&["get", &t])["pid"], pid);
     let probe = s.file("fresh.ps1", r#"Write-Output "ENV:$env:NO_COLOR|$env:HC_SESSION_VALUE""#);
-    let (code, out) = s.out(&["run", "--timeout", "15", "powershell", "-NoProfile", "-File", &probe]);
+    let (code, out) = s.out(&["run", "--timeout", "15", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &probe]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("ENV:|fresh"), "{out}");
 }
@@ -937,7 +969,7 @@ while ([Console]::KeyAvailable) { $got += [Console]::ReadKey($true).KeyChar }
 [Console]::Out.WriteLine("GOT:" + ($got -replace "$e", "ESC"))
 "#,
     );
-    let (_, out) = s.out(&["run", "--timeout", "20", "powershell", "-NoProfile", "-File", &query]);
+    let (_, out) = s.out(&["run", "--timeout", "20", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &query]);
     assert!(out.contains("GOT:ESC]7501;?:states="), "{out}");
 }
 
