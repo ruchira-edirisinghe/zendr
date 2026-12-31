@@ -1,6 +1,7 @@
 // The overview: everything you have running, as cards over the whole window. Pick one or
 // several (they fill blue) and the panel on the right says what each is up to, answers the
 // ones that wait for you, and writes to all of them at once. Double-click or Enter goes there.
+// Its last tab is Settings: the app's own page, laid over this one with the same tabs.
 // Opened by Zendr's mark in the sidebar and review-tabs.overview (keys.json); Esc closes it.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
@@ -55,6 +56,24 @@ export default class Overview extends View {
   }
 
   async close() { setShared("overview.open", null); }
+  // The tabs before Settings.
+  tabs() {
+    return [{ id: "sessions", label: "Sessions" }, { id: "agents", label: "Agents" }, { id: "projects", label: "Projects" },
+      ...(feature("launch_configs") ? [{ id: "setups", label: "Setups" }] : [])];
+  }
+  // Settings is the app's, so it opens over this screen. It says which tab was picked there,
+  // or that it was closed: then this closes too.
+  show(id) {
+    if (id !== "settings") { this.view = id; return; }
+    this.back = Date.now();
+    run("app.settings", { full: true, tabs: this.tabs() });
+  }
+  returned(cx) {
+    const said = shared("settings.tab");
+    if (!this.back || !said?.at || said.at < this.back) return;
+    this.back = null;
+    if (said.id) { this.view = said.id; cx.timer.after(1, () => this.handle.focus()); } else cx.timer.after(1, () => this.leave());
+  }
   leave() { closeOverlay(props()?.overlay); }
 
   // Each project's branch and what isn't committed there.
@@ -243,6 +262,7 @@ export default class Overview extends View {
   }
 
   render(cx) {
+    this.returned(cx);
     const t = theme(), all = this.sessions(), sp = spaces().filter((s) => s.name !== "~");
     const live = new Set(all.map((x) => x.id));
     if (this.picked) for (const id of [...this.picked]) if (!live.has(id)) this.picked.delete(id);
@@ -262,9 +282,7 @@ export default class Overview extends View {
       })
       .child(v_flex().flex_1().min_w(0).h_full().min_h(0).pt(20).gap(22)
         .child(h_flex().flex_none().child(iconButton(t, "ov-close", "mods/workspace-chrome/x.svg", "Close (Esc)", () => this.leave(), { size: 38, glyph: 24 }).ml(-8)))
-        .child(textTabs(t, "ov-view", [
-          { id: "sessions", label: "Sessions" }, { id: "agents", label: "Agents" }, { id: "projects", label: "Projects" },
-          ...(feature("launch_configs") ? [{ id: "setups", label: "Setups" }] : [])], this.view, (id) => { this.view = id; }, 26, 40))
+        .child(textTabs(t, "ov-view", [...this.tabs(), { id: "settings", label: "Settings" }], this.view, (id) => this.show(id), 26, 40))
         .child(h_flex().relative().gap(16).items_center()
           .child(div().flex_1().min_w(0).child(well(t, "ov-find", this.find, { focused: this.finding, height: 48, size: 14.5 })))
           .when(pickable, (el) => el.child(h_flex().id("ov-filter").role("button").relative().w(200).h(48).px(16).items_center().rounded(CONTROL).border_1().border_color(this.menu ? t.accent : t.input).cursor_pointer().hover((s) => s.bg(t.hover))
