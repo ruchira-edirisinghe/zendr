@@ -99,4 +99,5 @@ Write-Host ""
 $ready = if ($NoPath) { "Zendr is ready. Open it from the Start menu." } else { "Zendr is ready. Open it from the Start menu, or type zendr in a new terminal." }
 Write-Host "  $ready" -ForegroundColor Green
 Write-Host ""
-if ($wasOpen -or -not $NoLaunch) { Start-Process (Join-Path $dir "herdr-app.exe") -WorkingDirectory $env:USERPROFILE }
+# Through Explorer: run from a terminal or an agent, Zendr would keep that one's variables.
+if ($wasOpen -or -not $NoLaunch) { Start-Process explorer.exe "`"$(Join-Path $programs "Zendr.lnk")`"" }
