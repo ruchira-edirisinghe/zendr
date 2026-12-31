@@ -322,18 +322,17 @@ Closing the window asks whether to **keep Zendr by the clock** or **close it com
 
 ### Zendr on your phone
 
-The **Zendr app for Android** shows every session on your computers, says which ones need you, and lets you answer from anywhere. Turn on **Alert me** and your phone buzzes when an agent needs you or finishes, even with the app closed. A tap on the alert opens that session.
+The **Zendr app for Android** is your computer's Zendr in your pocket: the same sessions, spaces, colours, questions, queue and inbox. It follows the computer as things change, and what you do on one shows on the other.
 
-- **Sessions** are grouped by space, with the ones that need you at the top. Filter them by *Needs you*, *Working* or *Done*, and pull down to refresh.
-- **The terminal** shows the agent's screen in your computer's colours, sized to fit your phone's width. Pinch to zoom, or turn on *Wrap long lines*. It stays at the newest line. Scroll up to read back through the last 2,000 lines: the screen holds still while you read, and **New output** (or sending anything) takes you back to the live screen.
-- **When an agent asks a question** (allow this command? 1. Yes 2. No), its choices are buttons.
-- **The key bar** has **Esc**, **Tab**, the arrows, **Enter** and **Ctrl+C**. Send with an empty box presses Enter.
-- **At a shell prompt**, the same command suggestions as on your computer show as you type. Tap one, or press → or Tab on a keyboard.
-- **When it can't connect**, a popup lists what to check (this phone online, the computer awake, Zendr open there), says if the phone looks offline, and has **Try again**. A closed session, an unpaired phone, an older Zendr on the computer and Zendr's own errors each get a screen that says what happened and the way out.
-- **Alert sounds**: pick one for *needs you* and one for *finished*, from the same sounds Zendr has on the computer, or the phone's own.
-- **The bell** at the top keeps a list of what happened: agents that needed you or finished, and new versions. A dot marks the ones you haven't seen. Tap one to open that session, swipe it away to remove it.
-- **Light or dark**: the moon and sun at the top left switch it, and **About** (ⓘ) can also follow your phone's setting.
-- **New versions** pop up by themselves with what's new and a **Download** button. **About** shows your version, checks for updates and links to the source, the releases and the issue tracker.
+- **Sessions**: every space with its sessions under it, and whoever needs you first, with **Yes**, **Always** and **No** right there. Filter, search, fold a space, and switch computers from the bar at the top.
+- **New session** starts a terminal or an agent on the computer. For Claude Code you pick Claude or TeamClaude, and whether it asks first. It's the same setting as on the computer.
+- **Hub**: message the coordinator, see what each agent is on, and queue what it should do next.
+- **Alerts** is the computer's inbox. Reading one on either marks it read on both. With **Alert me** on, your phone tells you when an agent needs you or finishes, even with the app closed, with its answers as buttons on the alert. It goes on after the phone restarts.
+- **The terminal** shows the agent's screen in your computer's colours, sized to fit your phone's width. Pinch to zoom, or turn on *Wrap long lines*. Scroll up to read back through the last 2,000 lines: the screen holds still while you read, and **New output** (or sending anything) takes you back to the live screen.
+- **The key bar** has **Esc**, **Tab**, the arrows, **Enter** and **Ctrl+C**, with Shift+Tab, Page up and more behind **•••**. At a shell prompt, the same command suggestions as on your computer show as you type.
+- **Settings**: the look (like the phone, light, dark, or your computer's own theme), a sound for each kind of alert, quiet hours, text size, and **Lock Zendr**, which asks for the phone's fingerprint, face or PIN.
+- **When it can't connect**, it says what to check, and tries again by itself.
+- **New versions** pop up by themselves with what's new and a **Download** button.
 
 Your phone reaches your computer **from any network, with no VPN and no account**. The two find each other by the key in the pairing code, over [iroh](https://github.com/n0-computer/iroh), and talk straight to each other when their networks allow it. When they can't, iroh's free public relays pass the traffic on. It's encrypted end to end either way, so a relay sees only that two devices are talking.
 
@@ -346,7 +345,7 @@ flowchart LR
 **Set it up once:**
 1. Install **Zendr-&lt;version&gt;-android.apk** on your phone.
 2. On your computer, open **Settings → Phone** and turn it on. A code shows there.
-3. In the app, tap **Add computer → Scan the code**. The 6 letters under the QR code show on both screens; they should match.
+3. In the app, tap **Add a computer → Scan the code**. The app then says the computer's six letters; they should match the ones beside the QR code.
 
 Add as many computers as you like: pair each one the same way, and the app lists them all with how many sessions need you on each. **Another computer** works too: copy the pairing link there and paste it in its **Settings → Phone → Open another computer**, and these sessions open in its browser. On an iPhone, the browser page works on the same network or over Tailscale.
 
