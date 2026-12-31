@@ -85,6 +85,8 @@ dependencies {
     // android.jar's org.json is a stub off a device: the real one for unit tests.
     testImplementation("org.json:json:20240303")
     testImplementation("junit:junit:4.13.2")
+    // LiveTest over iroh, on a computer it has a library for (not Windows on ARM).
+    testImplementation("net.java.dev.jna:jna:5.17.0")
 
     // On-device tests (an emulator in CI): the real app against a fake Zendr.
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
