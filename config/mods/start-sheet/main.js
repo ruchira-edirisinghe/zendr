@@ -61,6 +61,7 @@ export default class StartSheet extends View {
 
     const { app, mode } = updates();
     const fresh = Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading)));
+    // On the rail only: the open sidebar has it at the top (mods/brand).
     const gear = div().relative().child(iconButton(t, "sheet-settings", "mods/workspace-chrome/settings.svg", fresh ? "Settings (an update is ready)" : "Settings", () => run("app.settings"), { size: 32 }))
       .when(fresh, (el) => el.child(div().absolute().top(5).right(5).size(7).rounded(4).bg(t.accent)));
     const machine = iconButton(t, "sheet-machine", "mods/workspace-chrome/server.svg", "Add another machine", () => run("mod.open", { name: "machine-add" }), { size: 32 });
@@ -96,14 +97,14 @@ export default class StartSheet extends View {
     // Only where there's no room for the whole box: it opens over the list's share, and closes again.
     const more = iconButton(t, "sheet-more", `mods/workspace-chrome/${small ? "layers" : "chevron-down"}.svg`, small ? "Choose what to start" : "Close the choices", () => { this.opened = small; }, { size: 32 });
     if (small) return div().size_full().px(12).pt(4).pb(12).flex().flex_col().justify_end()
-      .child(sheet(t, "sheet-small").p(12).child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).when(Boolean(command), (el) => el.id("sheet-how").tooltip(command)).child(go)).child(more).child(gear)));
+      .child(sheet(t, "sheet-small").p(12).child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).when(Boolean(command), (el) => el.id("sheet-how").tooltip(command)).child(go)).child(more)));
     return div().size_full().px(12).pt(10).pb(12).flex().flex_col().justify_end()
       .child(sheet(t, "sheet").h_full()
         .child(h_flex().items_center().gap(2)
           .child(v_flex().flex_1().min_w(0).gap(1)
             .child(div().text_size(15).font_semibold().text_color(t.foreground).child("New session"))
             .child(div().truncate().text_size(12).text_color(t.muted).child(space ? `In ${space.name}${space.machine ? ` on ${space.machine}` : ""}` : "In a new space")))
-          .when(this.folded, (el) => el.child(more)).child(machine).child(gear))
+          .when(this.folded, (el) => el.child(more)).child(machine))
         .child(h_flex().gap(8)
           .child(tile("sheet-shell", shell, "Terminal", !picked, () => choose("terminal"), null, () => this.start(null)))
           .when(Boolean(usual), (el) => el.child(tile("sheet-agent", agentIcon, usual.name.replace(/ Code$/, ""), Boolean(picked), () => choose(usual.key), null, () => this.start(usual))))

@@ -1,7 +1,7 @@
-// The sidebar's top: Zendr's mark (it opens the overview), search, and the fold button.
+// The sidebar's top: Zendr's mark (it opens the overview), search, settings, and the fold button.
 import { View, div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, run, window, shared, setShared, layout } from "herdr";
+import { theme, run, window, shared, setShared, layout, updates } from "herdr";
 import { find, iconButton, feature } from "./ui.js";
 
 const WIDTH = 296;
@@ -15,6 +15,15 @@ function fold() {
   run("layout.resize", { id: "sidebar", px: narrow ? Math.max(WIDTH, shared("sidebar.width") ?? 0) : window()?.platform === "macos" ? 76 : 56 });
 }
 
+// The gear carries a dot while an update waits for you.
+function settings(t) {
+  const { app, mode } = updates(), key = window()?.platform === "macos" ? "Cmd+," : "Ctrl+,";
+  const fresh = Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading)));
+  return div().relative().flex_none()
+    .child(iconButton(t, "brand-settings", "mods/workspace-chrome/settings.svg", fresh ? `Settings (an update is ready)` : `Settings (${key})`, () => run("app.settings")))
+    .when(fresh, (el) => el.child(div().absolute().top(6).right(6).size(7).rounded(4).bg(t.accent)));
+}
+
 export default class Brand extends View {
   render() {
     const t = theme(), narrow = width() < 160, mac = window()?.platform === "macos" && !window()?.fullscreen;
@@ -26,6 +35,7 @@ export default class Brand extends View {
         .when(feature("overview"), (el) => el.tooltip("Overview: every session at a glance").on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("review-tabs.overview")))
         .child(mark).child(div().text_size(18).font_bold().text_color(t.foreground).child("Zendr"))))
       .child(iconButton(t, "brand-search", "mods/workspace-chrome/search.svg", "Search everything", () => run("review-tabs.search")))
+      .child(settings(t))
       .child(iconButton(t, "brand-fold", "mods/workspace-chrome/sidebar.svg", "Fold the sidebar", fold));
   }
 }
