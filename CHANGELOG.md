@@ -1,4 +1,76 @@
-# Herdr changelog
+# Zendr changelog
+
+## [0.3.0] - 2027-01-01
+<!-- spotlight -->
+
+### New
+- **A new look, everywhere.** One charcoal surface, large plain titles, dark wells to type in and cards that fill blue when you pick them, in light and dark.
+- **Built on Herdr 0.1.21 and herdr-core 0.1.23.** Everything Herdr added since is here too: Settings › Updates, WSL terminals, hidden-tab counts, right-to-left text and more.
+- **Your sessions on any device, from anywhere.** Settings › Phone reaches this computer from any network with no VPN and no account, encrypted end to end. Another computer can open them in its browser.
+- **A new phone app, in step with the computer.** Zendr for Android has the new look, answers agents from the list or the alert itself, starts sessions, queues work and talks to the coordinator. What you do on one shows on the other.
+- **VS Code extensions from here** (Settings › Add-ons › VS Code): find, add, update and remove them, themes and icons included.
+- **Pictures of what you're adding.** Themes, layouts, mods, add-ons and extensions each show a preview first.
+- **A new start screen** that stays until your terminals and mods are ready.
+- **Zendr stays by the clock.** Closing asks whether to keep it there. Its icon turns while something runs, and a click shows what's running, with a line to the coordinator.
+- **Start with the computer,** in the open or behind its icon, and keep the computer awake while agents work (Settings › Start and close).
+- **Queue an agent's next steps** (Ctrl+Shift+M). Messages wait until it's free, or until a time you pick.
+- **Your project's tasks** (Ctrl+Shift+Alt+T): package.json scripts, VS Code tasks, Cargo and make.
+- **Paste a picture** from the clipboard into a terminal. It's saved, and its path goes in for the agent to attach.
+- **Alerts as system notifications,** with a sound you pick for each kind, and to your own Telegram if you like.
+- **The coordinator can always be on,** and you write to it from the Hub.
+- **Choose how Claude Code starts:** your own account or TeamClaude, asking first or not.
+- **Settings are easier to reach:** a gear at the top of the sidebar, and a full-screen tab in the overview.
+- About has everyone Zendr builds on, its versions and its updates.
+
+### Fixed
+- An agent's questions and answers have quiet colours of their own instead of loud ones.
+- Sessions hang off their space on a line in its colour.
+- On Windows, what runs inside cmd or a batch file counts as running: its name shows, closing warns about it, and stopping it works.
+- Add-ons at the side have a button of their own in the tab bar.
+- Reaching the end of an answer from another computer no longer leaves the request open.
+
+The versions below are Herdr's own, which this one is built on.
+
+## [0.1.21] - 2026-12-08
+
+### New
+- **Overflowing tabs show hidden-tab counts instead of a scrollbar.** Click the count on either side to jump straight to hidden tabs.
+- Choose how Herdr updates in Settings › Updates (Automatic, Notify only, or Off), or turn off self-updates with HERDR_APP_NO_UPDATE=1. On macOS, Finder/Dock and Homebrew cask installs can set "updates": "off" in settings.json. (#207)
+
+### Fixed
+- **Scrolling and typing no longer freeze on macOS** when terminals or mods draw rapidly. (#1755, thanks @hugompham)
+<!-- only macos -->
+- **Mouse wheel and trackpad scrolling stay smooth** in busy full-screen programs.
+
+## [0.1.20] - 2026-12-03
+
+### Fixed
+- **Tab bars and key bars at the edge of full-screen programs no longer look twice as tall.** OpenCode, htop, Vim and man showed their colors stretched into the space around the terminal.
+- On Windows with WSL, opening a worktree is faster, shows the real error when something goes wrong, and no longer runs commands in the wrong folder when a space's folder is gone.
+
+## [0.1.19] - 2026-12-03
+<!-- spotlight -->
+
+### New
+- **A new look for the Herdr layout.** Tab, header and program are one surface, and its color follows the program you run. Pane headers show the folder and branch, and full-screen apps go edge to edge. The status row is gone; agent counts sit in the Agents heading.
+![Switching from btop to Vim in the new layout](https://media.herdr.dev/0.1.19/layout.webp)
+- **Spaces keep their color dots, or show letters.** Switch in Settings › Look › Space marks.
+![Spaces with color dots, and the same spaces with letters](https://media.herdr.dev/0.1.19/space-marks.webp)
+- **Run your terminals in WSL.** Pick a distro under Settings › Machines and restart. Your terminals, agents and files live on Linux, and Herdr stays a Windows app. (#872, thanks @hayatosc)
+<!-- only windows -->
+![Picking Ubuntu under Settings, then a shell running in WSL](https://media.herdr.dev/0.1.19/wsl.webp)
+- Hebrew and Arabic read in the right order in terminals when you set terminal_rtl to true in settings.json. (#1199, thanks @barnuri)
+- Settings › Look also sets pane gaps, what the sidebar button does (fold to a rail or hide), and whether an agent's helpers start folded.
+- **For layout and mod authors.** Layouts can declare their own options in Settings › Look, round corners and pane frames, and embed a bare Files or Changes. Mods can read terminal rows, select exact ranges, send keys and see when an agent's state changed.
+
+### Fixed
+- **Agent tabs follow the program that's running,** and go back to the shell's name when it exits. (#1447, thanks @yurii-merker)
+- Two Herdr windows on the same machine arrange new terminals the same way.
+- If your settings file can't be saved, Setup still uses the herdr-core you picked and leaves the file as it was.
+- Full-screen programs fill the pane's edges, and short highlights stay out of the padding.
+- Kitty images honor their placement offsets and stacking.
+- Terminal search results stay on one line, narrow windows keep the tab and window controls visible, and clicking a button dismisses its tooltip.
+- Dim text is easier to read in light themes, and shortcut labels look the same everywhere.
 
 ## [0.1.18] - 2026-11-24
 

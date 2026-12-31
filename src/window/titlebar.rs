@@ -208,12 +208,7 @@ impl AppWindow {
 
     pub(super) fn window_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         match name {
-            "window.close" => {
-                self.drain_documents(window, cx);
-                self.close_mods_now(std::time::Instant::now() + Duration::from_millis(250), window, cx);
-                crate::place::save(window, cx);
-                window.remove_window();
-            }
+            "window.close" => self.close_asked(window, cx),
             "window.minimize" => window.minimize_window(),
             #[cfg(windows)]
             "window.maximize" => win::toggle_maximize(window),
@@ -225,14 +220,29 @@ impl AppWindow {
 }
 
 #[cfg(windows)]
+pub(crate) use win::hwnd;
+#[cfg(windows)]
+pub(super) use win::set_shown;
+
+#[cfg(windows)]
 mod win {
     use super::*;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IsZoomed, PostMessageW, SC_MOVE, SW_MAXIMIZE, SW_RESTORE, ShowWindowAsync, WM_SYSCOMMAND};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsZoomed, PostMessageW, SC_MOVE, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, ShowWindowAsync, WM_SYSCOMMAND};
 
-    fn hwnd(window: &Window) -> Option<HWND> {
+    /// Takes the window off the screen and the taskbar, or puts it back.
+    pub(crate) fn set_shown(window: &Window, shown: bool) {
+        let Some(h) = hwnd(window) else { return };
+        // One that never was on the screen is placed by GPUI, as it was last time.
+        thread_local!(static AWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        if AWAY.replace(!shown) || !shown {
+            unsafe { ShowWindowAsync(h, if shown { SW_SHOW } else { SW_HIDE }) };
+        }
+    }
+
+    pub(crate) fn hwnd(window: &Window) -> Option<HWND> {
         match HasWindowHandle::window_handle(window).ok()?.as_raw() {
             RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
             _ => None,

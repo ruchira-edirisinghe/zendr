@@ -158,6 +158,15 @@ Where right-clicks in a terminal (default: the focused one) go when its program 
 | `to` | yes |
 | `terminal` | no |
 
+## `terminal.read_only`
+
+Keep a terminal (default: the focused one) from getting anything typed, pasted or clicked in this window (on true), or let it again (false); no `on` switches. It keeps running and scrolling, and other windows can still type.
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+| `on` | no |
+
 ## `terminal.pin`
 
 Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every Zendr client shows them, and end with it.
@@ -204,6 +213,15 @@ Show a tab (by position in the space, or id).
 |---|---|
 | `index` | no |
 | `id` | no |
+
+## `tab.broadcast`
+
+Type into every pane of a tab at once (default: the shown one): keys, text and pastes in one pane go to the others too, except read-only ones. on true or false; no `on` switches.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `on` | no |
 
 ## `tab.settle`
 
@@ -304,6 +322,15 @@ Show a terminal in a pane for now, in place of its own (no terminal: back).
 | `terminal` | no |
 | `pane` | no |
 
+## `terminal.screen`
+
+A terminal's last lines (default 300, up to 2000; history included) with the escape codes that colour them, its cols and rows, and the theme's colours (fg, bg, the 16 ANSI colours). The terminal must be shown in this window. The phone app reads terminals with it.
+
+| Argument | Required |
+|---|---|
+| `terminal` | yes |
+| `lines` | no |
+
 ## `terminal.select_all`
 
 Select a terminal's whole screen and scrollback (default: the focused one), ready to copy. On the alternate screen, select only that screen.
@@ -314,12 +341,13 @@ Select a terminal's whole screen and scrollback (default: the focused one), read
 
 ## `terminal.select`
 
-Start a terminal selection (default: the focused one), replacing the old selection. at defaults to "cursor" or takes {row, col}: zero-based cells, rows from the top of the history including the active screen. mode is "cell" (default), "word" or "line" (like double/triple click). Mods read the inclusive endpoints from focused().selection or terminals(); selection.end is the moving end.
+Start a terminal selection (default: the focused one), replacing the old selection. at defaults to "cursor" or takes {row, col}: zero-based cells, rows from the top of the history including the active screen. mode is "cell" (default), "word" or "line" (like double/triple click). With to: {row, col}, the endpoints are exact and the view follows to. Line mode with to selects whole screen rows. Mods read the inclusive endpoints from focused().selection or terminals(); selection.end is the moving end.
 
 | Argument | Required |
 |---|---|
 | `terminal` | no |
 | `at` | no |
+| `to` | no |
 | `mode` | no |
 
 ## `terminal.adjust_selection`
@@ -356,15 +384,26 @@ Scroll a terminal's view of its history (default: the focused one). Give exactly
 | `to` | no |
 | `terminal` | no |
 
+## `terminal.send_key`
+
+Send one key in keys.json syntax, such as ctrl-b, to a terminal (default: the focused one). It uses the program's current keyboard mode and goes through the same connection as typing. The terminal must have a view.
+
+| Argument | Required |
+|---|---|
+| `keys` | yes |
+| `terminal` | no |
+
 ## `terminal.paste`
 
-Paste into the focused terminal (copied files as if dropped; an image alone as terminal.paste_image pastes it).
+Paste into the focused terminal (copied files as if dropped; an image alone as terminal.paste_image pastes it). Several lines a program would run one by one are asked about first, unless confirmed.
 
-No arguments.
+| Argument | Required |
+|---|---|
+| `confirmed` | no |
 
 ## `terminal.paste_image`
 
-Ctrl+V: the clipboard's image as a file on the focused terminal's machine, when that's another one; on Windows, paste clipboard text; otherwise Ctrl+V goes to the terminal.
+Ctrl+V: the clipboard's image as a file on the focused terminal's machine (on this computer, where settings.json `paste_images` is "file", Windows' default); on Windows, paste copied files or clipboard text; otherwise Ctrl+V goes to the terminal.
 
 No arguments.
 
@@ -412,7 +451,7 @@ Show a layout (layouts/<name>.json), or the next one.
 
 ## `layout.clone`
 
-Duplicate a layout as <name>-copy (or as), then show it.
+Duplicate and show a layout, using the requested destination or the next available copy name.
 
 | Argument | Required |
 |---|---|
@@ -565,10 +604,11 @@ No arguments.
 
 ## `remote.pair`
 
-Let the Zendr phone app reach this computer: turns the phone server on and returns the pairing link, its QR code (rows of 0/1) and the addresses. lan: answer the local network too, not only Tailscale. reset: a new token, which unpairs every phone.
+Let the Zendr phone app reach this computer: turns the phone server on and returns the pairing link, its QR code (rows of 0/1) and the addresses. anywhere: false answers only over Tailscale (and lan), not from anywhere by this computer's key. lan: answer the local network too, not only Tailscale. reset: a new token, which unpairs every phone.
 
 | Argument | Required |
 |---|---|
+| `anywhere` | no |
 | `lan` | no |
 | `reset` | no |
 | `port` | no |
@@ -579,23 +619,47 @@ Turn the phone server off. Paired phones reconnect when it is on again.
 
 No arguments.
 
+## `remote.open`
+
+Open another computer's sessions in the browser. link: its pairing link (Settings, Phone, Copy link), which also remembers it; id: one remembered; forget: drops one.
+
+| Argument | Required |
+|---|---|
+| `link` | no |
+| `id` | no |
+| `forget` | no |
+
 ## `remote.status`
 
 Whether the phone server is on, its port, and whether the local network may reach it.
 
 No arguments.
 
+## `suggestions.clear`
+
+Forget the command history that command suggestions come from (command-history.json). New commands you run are learned again.
+
+No arguments.
+
 ## `app.settings`
 
-Open the settings (section: look, alerts, updates).
+Open Settings; full: true puts it over the whole window. Sections are look, start, terminal, features, claude, claude-tools, addons, machines, phone, alerts, connect, updates, privacy, about, and keyboard (macOS only).
 
 | Argument | Required |
 |---|---|
 | `section` | no |
+| `full` | no |
+| `tabs` | no |
 
 ## `app.check_updates`
 
-Look for a newer Zendr and herdr-core now.
+Look for a newer Zendr and herdr-core now, even when automatic checks are off.
+
+No arguments.
+
+## `app.download_update`
+
+Download an available Zendr update and stage it for restart.
 
 No arguments.
 
@@ -643,11 +707,49 @@ Restart into the update Zendr downloaded (your terminals keep running).
 
 No arguments.
 
-## `app.quit`
+## `app.restart`
 
-Quit (macOS).
+Restart Zendr without requiring a downloaded update (your terminals keep running).
 
 No arguments.
+
+## `app.quit`
+
+Close Zendr completely. With something running it asks first; confirmed: true closes and leaves it running in herdr-core, stop: true with it presses Ctrl+C in each first.
+
+| Argument | Required |
+|---|---|
+| `confirmed` | no |
+| `stop` | no |
+
+## `app.close`
+
+What the window's close button does: asks, or as settings.json `close_button` says. how: tray (put the window away) or quit; remember: true keeps that answer.
+
+| Argument | Required |
+|---|---|
+| `how` | no |
+| `remember` | no |
+
+## `app.tray`
+
+Open or close the tray icon's panel: what's running, a line to the coordinator (Windows, macOS). The place is the icon's, in screen pixels.
+
+| Argument | Required |
+|---|---|
+| `x` | no |
+| `y` | no |
+| `width` | no |
+| `height` | no |
+
+## `app.autostart`
+
+Whether Zendr starts with the computer, and whether it then stays in the tray without its window. No arguments: says how it is.
+
+| Argument | Required |
+|---|---|
+| `on` | no |
+| `background` | no |
 
 ## `app.hide`
 
@@ -669,7 +771,19 @@ No arguments.
 
 ## `window.close`
 
-Close the window (on Linux, quits).
+The window's close button: asks whether to put Zendr away or close it (app.close).
+
+No arguments.
+
+## `app.front`
+
+Bring the window to the front.
+
+No arguments.
+
+## `app.summon`
+
+Bring the window to the front, or minimize it if it's there. settings.json `summon_key` runs this from any program (Windows).
 
 No arguments.
 
