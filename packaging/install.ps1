@@ -17,7 +17,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $here = $PSScriptRoot
 
-$machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+# From Windows' own settings: started by an x64 program on an ARM64 PC, this script's variables say AMD64.
+$machine = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
 $machine = if ($machine -eq "ARM64") { "arm64" } elseif ($machine -eq "AMD64") { "x64" } else { throw "Zendr runs on x64 and ARM64 Windows, not $machine." }
 $package = (Get-Content -LiteralPath (Join-Path $here "arch.txt") -ErrorAction SilentlyContinue | Select-Object -First 1).Trim()
 if ($package -eq "arm64" -and $machine -eq "x64") { throw "This is the ARM64 build. Download Zendr-...-windows-x64.zip for this PC." }
