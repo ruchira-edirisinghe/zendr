@@ -14,10 +14,10 @@
           "id": "brand",
           "type": "block",
           "content": {
-            "mod": "workspace-chrome"
+            "mod": "brand"
           },
           "size": {
-            "px": 52
+            "px": 74
           },
           "window_drag": true
         },
@@ -53,22 +53,18 @@
           "id": "sidebar-footer",
           "type": "block",
           "content": {
-            "mod": "workspace-chrome",
-            "props": {
-              "footer": true
-            }
+            "mod": "start-sheet"
           },
           "size": {
-            "px": 69
+            "px": 252
           }
         }
       ],
       "size": {
-        "px": 268
+        "px": 296
       },
-      "min": 44,
+      "min": 56,
       "max": 480,
-      "background": "chrome",
       "resizable": false
     },
     {
@@ -82,7 +78,7 @@
             "mod": "review-tabs"
           },
           "size": {
-            "px": 52
+            "px": 50
           },
           "window_drag": true
         },
@@ -132,20 +128,20 @@
                       "mod": "review-pane"
                     },
                     "reveal": "always",
-                    "height": 30,
+                    "height": 38,
                     "position": "top"
                   },
                   "background": "background",
                   "border": {
                     "width": 1,
-                    "color": "border"
+                    "color": "background"
                   },
                   "focus": {
                     "width": 1,
                     "color": "accent"
                   },
-                  "radius": 10,
-                  "gap": 8,
+                  "radius": 14,
+                  "gap": 10,
                   "lone": true
                 }
               },
@@ -185,7 +181,7 @@
               ],
               "active": "hub",
               "size": {
-                "px": 340
+                "px": 352
               },
               "min": 280,
               "max": 560
@@ -217,15 +213,18 @@
                 }
               ],
               "size": {
-                "px": 368
+                "px": 380
               },
               "min": 280,
               "max": 900,
               "hidden": true
             }
           ],
-          "padding": 8,
-          "gap": 8
+          "padding": [
+            0,
+            12
+          ],
+          "gap": 12
         },
         {
           "id": "status",
@@ -234,26 +233,35 @@
             "mod": "workspace-status"
           },
           "size": {
-            "px": 28
-          }
+            "px": 30
+          },
+          "hidden": true
         }
       ],
-      "resizable": false
+      "resizable": false,
+      "padding": [
+        12,
+        0
+      ]
     }
   ],
   "background": "canvas",
   "terminal_padding": [
-    14,
-    12
+    16,
+    14
   ],
   "divider": {
-    "width": 1,
-    "color": "border"
+    "width": 0,
+    "color": "canvas"
   },
   "titlebar": "none",
   "traffic_lights": [
     12,
     16
   ],
-  "toast": "review-toast"
+  "toast": "review-toast",
+  "theme": {
+    "light": "charcoal-light",
+    "dark": "charcoal"
+  }
 }
