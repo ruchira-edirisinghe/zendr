@@ -173,7 +173,7 @@ export default class Hub extends View {
     return arrive(row(t, `hub-${r.key}`, Boolean(r.focused)).p(12).gap(10).when(Boolean(r.address), el => el.cursor_pointer())
       .when(r.status === "blocked" && !r.focused, el => el.border_color(t.blocked + "99"))
       .when(Boolean(r.address), el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation();
-        openOverlay({ mod: "session-color", kind: "popup", width: 268, props: { kind: "agent", id: r.address, name: r.name } }); }))
+        openOverlay({ mod: "session-color", kind: "popup", width: 280, props: { kind: "agent", id: r.address, name: r.name } }); }))
       .tooltip(r.address ? "Show this agent's terminal" : "Runs outside Zendr")
       .on_click(() => { if (r.address) this.show(r.address); })
       .child(h_flex().gap(11).items_center()

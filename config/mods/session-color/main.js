@@ -2,11 +2,12 @@
 // can have its own colour, kept by address in shared("agent.colors"); without one it
 // shows its space's (shared("space.colors"), the avatar colour every mod already uses).
 // The agents list, the tabs, the hub and the pane header draw it.
-// Opened as a popup: openOverlay({ mod: "session-color", kind: "popup", width: 268,
+// Opened as a popup: openOverlay({ mod: "session-color", kind: "popup", width: 280,
 //   props: { kind: "agent" | "space", id, name } })  (id: a terminal address or space id)
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, theme, shared, setShared } from "herdr";
+import { CONTROL } from "./ui.js";
 
 // The space palette's six (same values as the spaces mods' MARK), then six more.
 // Names go with them, so a colour is never only a colour.
@@ -52,14 +53,14 @@ export default class SessionColor extends View {
     const t = theme(), p = props() ?? {};
     const space = p.kind === "space";
     const now = space ? (shared("space.colors") ?? {})[p.id] : (shared("agent.colors") ?? {})[p.id];
-    const swatch = ([value, name, color]) => v_flex().id(`sc-${name}`).w(52).py(6).gap(4).items_center().rounded(8).cursor_pointer()
-      .when(now === value, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).tooltip(name)
-      .when(COLORS[this.at]?.[0] === value, el => el.border_1().border_color(t.accent))
+    const swatch = ([value, name, color]) => v_flex().id(`sc-${name}`).w(58).py(8).gap(6).items_center().rounded(CONTROL + 2).cursor_pointer().border_1()
+      .border_color(COLORS[this.at]?.[0] === value ? t.accent : "#00000000")
+      .when(now === value, el => el.bg(t.selected)).hover(s => s.bg(now === value ? t.selected : t.hover)).tooltip(name)
       .on_click(() => this.pick(value))
-      .child(div().size(24).rounded(12).bg(color).flex().items_center().justify_center()
-        .when(now === value, el => el.border_2().border_color(t.foreground).child(svg("mods/session-color/check.svg").size(13).text_color("#ffffff"))))
-      .child(div().text_size(10.5).text_color(now === value ? t.foreground : t.muted).child(name));
-    return v_flex().id("session-color").track_focus(this.handle).w_full().p(8).gap(6).bg(t.popover).text_color(t.foreground).text_size(12.5)
+      .child(div().size(30).rounded(10).bg(color).flex().items_center().justify_center()
+        .when(now === value, el => el.child(svg("mods/session-color/check.svg").size(16).text_color("#ffffff"))))
+      .child(div().text_size(11.5).text_color(now === value ? t.foreground : t.muted).child(name));
+    return v_flex().id("session-color").track_focus(this.handle).w_full().p(14).gap(10).bg(t.popover).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => {
         const last = COLORS.length;
         if (e.key === "escape") this.close();
@@ -72,20 +73,17 @@ export default class SessionColor extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().px(4).pt(2).gap(7).items_center()
-        .child(svg("mods/session-color/palette.svg").size(14).text_color(t.muted))
-        .child(div().min_w(0).truncate().font_semibold().child(`Colour for ${p.name || (space ? "this space" : "this session")}`)))
-      .child(div().px(4).text_size(11).text_color(t.dim).child(space
-        ? "The space's avatar, and its sessions unless they have their own."
-        : "Shows on its row in Agents, its tab and its hub card."))
-      .child(div().px(4).text_size(10.5).text_color(t.dim).child("Arrows and Enter work too."))
+      .child(v_flex().px(4).gap(3)
+        .child(div().min_w(0).truncate().text_size(17).font_bold().child(p.name || (space ? "This space" : "This session")))
+        .child(div().text_size(12.5).line_height("17px").text_color(t.muted).child(space
+          ? "The colour of its tile, and of its sessions unless they have their own."
+          : "Its colour in the sidebar, the overview and its tab.")))
       .child(div().flex().flex_wrap().gap(2).children(COLORS.map(swatch)))
-      .child(h_flex().id("sc-auto").h(30).px(8).gap(8).items_center().rounded(7).cursor_pointer().border_1()
-        .border_color(this.at === COLORS.length ? t.accent : now ? t.border : t.accent + "88")
-        .when(!now, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+      .child(h_flex().id("sc-auto").h(38).px(12).gap(9).items_center().rounded(CONTROL).cursor_pointer().border_1()
+        .border_color(this.at === COLORS.length ? t.accent : t.input)
+        .when(!now, el => el.bg(t.selected)).hover(s => s.bg(now ? t.hover : t.selected))
         .on_click(() => this.pick(null))
-        .child(div().size(14).rounded(7).border_1().border_color(t.dim))
-        .child(div().flex_1().text_size(12).child(space ? "Automatic" : "Same as its space"))
-        .when(!now, el => el.child(svg("mods/session-color/check.svg").size(13).text_color(t.accent))));
+        .child(div().flex_1().font_semibold().child(space ? "Automatic" : "Same as its space"))
+        .when(!now, el => el.child(svg("mods/session-color/check.svg").size(15).text_color(t.foreground))));
   }
 }

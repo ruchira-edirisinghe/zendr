@@ -1,12 +1,13 @@
 // An emoji for a space's avatar, in place of its first letter. Kept by space id in
 // shared("space.icons"); the Sessions list, the old spaces list and the space picker draw it.
-// Opened as a popup: openOverlay({ mod: "space-icon", kind: "popup", width: 360, height: 420,
+// Opened as a popup: openOverlay({ mod: "space-icon", kind: "popup", width: 372, height: 520,
 //   props: { id, name } })
 // Emoji names and groups: unicode-emoji-json 0.9.0 by Mu-An Chiou (MIT, see LICENSE-unicode-emoji-json),
 // kept to Emoji 15.0 so Windows' Segoe UI Emoji can draw every one.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, InputState, ScrollHandle } from "gpui-base";
 import { props, closeOverlay, theme, shared, setShared, appHome, readTextFile } from "herdr";
+import { outline, well } from "./ui.js";
 
 const COLS = 9;
 const RECENT_MAX = 18;
@@ -72,21 +73,21 @@ export default class SpaceIcon extends View {
     const list = this.shown();
     const rows = [];
     for (let i = 0; i < list.length; i += COLS) rows.push(list.slice(i, i + COLS));
-    const cell = (e, i) => div().id(`si-${i}`).size(34).flex_none().rounded(7).flex().items_center().justify_center().cursor_pointer()
+    const cell = (e, i) => div().id(`si-${i}`).size(34).flex_none().rounded(9).flex().items_center().justify_center().cursor_pointer()
       .text_size(20).tooltip(e[1] === "recent" ? e[0] : e[1])
       .when(e[0] === now, (el) => el.bg(t.selected))
       .when(i === this.at, (el) => el.border_1().border_color(t.accent))
       .hover((s) => s.bg(t.hover))
       .on_click(() => this.pick(e[0]))
       .child(e[0]);
-    const tab = (i, label, glyph) => div().id(`sig-${i}`).size(28).flex_none().rounded(6).flex().items_center().justify_center().cursor_pointer()
+    const tab = (i, label, glyph) => div().id(`sig-${i}`).size(30).flex_none().rounded(9).flex().items_center().justify_center().cursor_pointer()
       .text_size(15).tooltip(label)
       .when(!this.query && this.group === i, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { this.group = i; this.at = 0; this.input.set_value(""); this.query = ""; this.scroll.scroll_to_item(0); cx.notify(); })
       .child(glyph);
     const title = this.query ? `${list.length}${list.length >= MAX_HITS ? "+" : ""} found` : this.group < 0 ? "Recently used" : this.groups[this.group]?.name ?? "";
-    return v_flex().id("space-icon").size_full().bg(t.popover).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("space-icon").size_full().bg(t.popover).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => {
         if (e.key === "escape") this.close();
         else if (e.key === "right") this.move(1, cx);
@@ -97,30 +98,27 @@ export default class SpaceIcon extends View {
         cx.stop_propagation();
       })
       // Head
-      .child(h_flex().flex_none().px(12).pt(10).pb(4).gap(8).items_center()
-        .child(h_flex().size(26).flex_none().rounded(7).bg(t.accent).items_center().justify_center().text_size(now ? 15 : 12).font_bold().text_color("#ffffff")
+      .child(h_flex().flex_none().px(16).pt(16).pb(12).gap(12).items_center()
+        .child(h_flex().size(42).flex_none().rounded(12).bg(t.accent).items_center().justify_center().text_size(now ? 23 : 18).font_bold().text_color("#ffffff")
           .child(now ?? ([...(p.name || "?")][0] ?? "?").toUpperCase()))
-        .child(v_flex().min_w(0).flex_1()
-          .child(div().truncate().font_semibold().child(`Icon for ${p.name || "this space"}`))
-          .child(div().text_size(11).text_color(t.dim).child("Shows on the space in Sessions and the space picker."))))
+        .child(v_flex().min_w(0).flex_1().gap(2)
+          .child(div().truncate().text_size(17).font_bold().child(p.name || "This space"))
+          .child(div().text_size(12.5).text_color(t.muted).child("Pick the icon on its tile."))))
       // Search
-      .child(div().flex_none().mx(12).my(6).h(30).px(9).flex().items_center().rounded(8).bg(t.background).border_1().border_color(t.accent)
-        .child(Input.new(this.input).h_full().text_size(13).text_color(t.foreground)))
+      .child(div().flex_none().px(12).pb(8).child(well(t, "si-search", this.input, { focused: true })))
       // Groups
       .child(h_flex().flex_none().px(10).gap(1).flex_wrap()
         .when(this.recent().length > 0, (el) => el.child(tab(-1, "Recently used", "🕘")))
         .children(this.groups.map((g, i) => tab(i, g.name, g.emoji[0]?.[0] ?? "?"))))
-      .child(div().flex_none().px(14).pt(6).pb(2).text_size(10.5).text_color(t.dim).child(title.toUpperCase()))
+      .child(div().flex_none().px(16).pt(8).pb(4).text_size(13).font_semibold().text_color(t.muted).child(title))
       // Grid
       .child(v_flex().id("si-grid").h(252).flex_none().overflow_y_scroll().track_scroll(this.scroll).px(10).pb(6)
         .children(rows.map((r, ri) => h_flex().gap(1).children(r.map((e, ci) => cell(e, ri * COLS + ci)))))
         .when(!list.length, (el) => el.child(div().p(16).text_color(t.dim).child(this.groups.length ? "No emoji has that name." : "Loading emoji…"))))
       // Footer
-      .child(h_flex().flex_none().h(38).px(10).gap(8).items_center().border_t(1).border_color(t.border)
-        .child(h_flex().id("si-letter").h(26).px(9).gap(6).items_center().rounded(6).cursor_pointer().border_1().border_color(now ? t.border : t.accent)
-          .hover((s) => s.bg(t.hover)).on_click(() => this.pick(null))
-          .child(div().text_size(11.5).child("Use the first letter")))
+      .child(h_flex().flex_none().px(12).pt(6).pb(12).gap(8).items_center()
+        .child(outline(t, "si-letter", "Use the first letter", () => this.pick(null)))
         .child(div().flex_1())
-        .child(div().text_size(10.5).text_color(t.dim).child("Arrows, Enter, Esc")));
+        .child(div().text_size(12).text_color(t.dim).child("Enter to pick")));
   }
 }

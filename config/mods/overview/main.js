@@ -231,7 +231,7 @@ export default class Overview extends View {
         .child(well(t, "ov-say", this.say, { icon: null, focused: this.saying, height: 46, size: 14 }))
         .child(h_flex().gap(9)
           .child(action("ov-side", "mods/workspace-chrome/panel-right.svg", "Side by side", () => this.together(list), !many))
-          .when(feature("session_colors"), (el) => el.child(action("ov-colour", "mods/session-color/palette.svg", "Colour", () => openOverlay({ mod: "session-color", kind: "popup", width: 268, props: { kind: "agent", id: list[0].id, name: list[0].name } }), !list.length)))
+          .when(feature("session_colors"), (el) => el.child(action("ov-colour", "mods/session-color/palette.svg", "Colour", () => openOverlay({ mod: "session-color", kind: "popup", width: 280, props: { kind: "agent", id: list[0].id, name: list[0].name } }), !list.length)))
           .child(action("ov-end", "mods/workspace-chrome/x.svg", many ? "End all" : "End", (cx) => {
             // Asked once: the second press ends them.
             if (this.ending !== this.key) { this.ending = this.key; this.note = { bad: true, text: `Press End again to stop ${many ? `these ${list.length}` : list[0].name}.` }; return; }

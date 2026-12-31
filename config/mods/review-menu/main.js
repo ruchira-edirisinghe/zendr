@@ -180,8 +180,8 @@ export default class Menu extends View {
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
-    else if (it[1] === "color") openOverlay({ mod: "session-color", kind: "popup", width: 268, props: it[2] });
-    else if (it[1] === "icon") openOverlay({ mod: "space-icon", kind: "popup", width: 360, height: 430, props: it[2] });
+    else if (it[1] === "color") openOverlay({ mod: "session-color", kind: "popup", width: 280, props: it[2] });
+    else if (it[1] === "icon") openOverlay({ mod: "space-icon", kind: "popup", width: 372, height: 520, props: it[2] });
     else if (it[1] === "space.terminal") newTerminal(it[2].space);
     else run(it[1], it[2]);
   }

@@ -319,7 +319,7 @@ export default class Spaces extends View {
       })
       .when(Boolean(address) && feature("session_colors"), el => el.on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
-        openOverlay({ mod: "session-color", kind: "popup", width: 268, props: { kind: "agent", id: address, name } });
+        openOverlay({ mod: "session-color", kind: "popup", width: 280, props: { kind: "agent", id: address, name } });
       }))
       .child(h_flex().gap(dense ? 9 : 11).items_center()
         // The session's own colour is its tile's.
