@@ -21,8 +21,10 @@ android {
         applicationId = "dev.zendr.companion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 203
-        versionName = "0.2.3"
+        versionCode = 300
+        versionName = "0.3.0"
+        // iroh's library comes for these; the last is the emulator.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Each on-device test starts the app fresh, in its own process with its data cleared.
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
@@ -53,6 +55,12 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    packaging {
+        // Compressed in the APK: it's downloaded from the releases, so its size counts.
+        jniLibs.useLegacyPackaging = true
+        // iroh's libraries for computers.
+        resources.excludes += listOf("win32-*/**", "linux-*/**", "darwin-*/**")
+    }
     testOptions { execution = "ANDROIDX_TEST_ORCHESTRATOR" }
 }
 
@@ -66,6 +74,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Reaching a computer from any network by its key (Anywhere.kt). Its JNA comes as a plain jar;
+    // on Android it has to be the aar, which has the native half.
+    implementation("computer.iroh:iroh-android:2.0.0") { exclude(group = "net.java.dev.jna", module = "jna") }
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }
 

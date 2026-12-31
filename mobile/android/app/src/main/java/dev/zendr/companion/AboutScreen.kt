@@ -153,12 +153,14 @@ fun AboutScreen(store: Store, onBack: () -> Unit) {
                     Divider()
                     LinkRow(Glyphs.Licence, "Licence", "Apache 2.0, free and open source") { open("${Updates.REPO}/blob/main/LICENSE") }
                     Divider()
+                    LinkRow(Glyphs.Heart, "Made by Ruchira Edirisinghe", "ruchiraedirisinghe.com") { open("https://ruchiraedirisinghe.com") }
+                    Divider()
                     LinkRow(Glyphs.Heart, "Made from Herdr", "herdr.dev") { open("https://herdr.dev") }
                 }
             }
 
             Text(
-                "Your terminals go only between this phone and your computers, over your own Tailscale network. The app asks GitHub for new versions, nothing else.",
+                "Your terminals go only between this phone and your computers, encrypted end to end. When the two can't talk directly, a public iroh relay passes the encrypted traffic on. The app asks GitHub for new versions, nothing else.",
                 fontSize = 12.sp, lineHeight = 17.sp, textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             )

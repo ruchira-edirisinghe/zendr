@@ -13,7 +13,10 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.UUID
 
-/** A computer this phone is paired with: its Zendr answers on one of [hosts] at [port]. */
+/**
+ * A computer this phone is paired with: its Zendr answers by its key from any network ([node]),
+ * and on one of [hosts] at [port] where the phone shares a network with it.
+ */
 data class Computer(
     val id: String,
     val name: String,
@@ -21,10 +24,11 @@ data class Computer(
     val port: Int,
     val token: String,
     val lastHost: String? = null,
+    val node: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("hosts", JSONArray(hosts)).put("port", port)
-        .put("token", token).put("lastHost", lastHost)
+        .put("token", token).put("lastHost", lastHost).put("node", node)
 
     companion object {
         fun fromJson(j: JSONObject) = Computer(
@@ -34,9 +38,10 @@ data class Computer(
             port = j.optInt("port", 7425),
             token = j.getString("token"),
             lastHost = j.optString("lastHost").takeIf { it.isNotEmpty() && it != "null" },
+            node = j.optString("node").takeIf { it.isNotEmpty() && it != "null" },
         )
 
-        /** zendr://pair?v=1&name=…&port=…&token=…&hosts=a,b (what the computer's QR code holds). */
+        /** zendr://pair?v=1&name=…&port=…&token=…&hosts=a,b&node=… (what the computer's QR code holds). */
         fun fromLink(link: String): Computer? {
             // Plain Java parsing (no android.net.Uri), so it's tested off a device.
             val uri = runCatching { URI(link.trim()) }.getOrNull() ?: return null
@@ -47,7 +52,9 @@ data class Computer(
             }.toMap()
             val token = q["token"]?.takeIf { it.length >= 16 && it.all(Char::isLetterOrDigit) } ?: return null
             val hosts = q["hosts"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            if (hosts.isEmpty()) return null
+            // Its key, from Zendr 0.3 on: enough by itself, from any network.
+            val node = q["node"]?.takeIf { it.length in 32..64 && it.all { c -> c in 'a'..'z' || c in '0'..'9' } }
+            if (hosts.isEmpty() && node == null) return null
             val port = q["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7425
             return Computer(
                 id = UUID.randomUUID().toString(),
@@ -55,6 +62,7 @@ data class Computer(
                 hosts = hosts,
                 port = port,
                 token = token,
+                node = node,
             )
         }
     }
@@ -76,9 +84,12 @@ class Store(context: Context) {
         prefs.edit().putString("computers", JSONArray(list.map { it.toJson() }).toString()).apply()
     }
 
-    /** Adds it, or replaces the one already paired with the same name and addresses. */
+    /** Adds it, or replaces the same computer paired before (its key, else its name and address). */
     fun add(c: Computer): Computer {
-        val old = computers().firstOrNull { it.name == c.name && it.hosts.toSet() == c.hosts.toSet() }
+        val old = computers().firstOrNull {
+            if (it.node != null && c.node != null) it.node == c.node
+            else it.name == c.name && (it.hosts.toSet() == c.hosts.toSet() || it.hosts.any(c.hosts::contains))
+        }
         val saved = if (old != null) c.copy(id = old.id) else c
         save(computers().filterNot { it.id == saved.id } + saved)
         return saved
@@ -94,6 +105,10 @@ class Store(context: Context) {
         get() = prefs.getBoolean("alerts", false)
         set(v) = prefs.edit().putBoolean("alerts", v).apply()
 
+    /** The sound an alert plays (see [AlertSounds]). */
+    fun sound(kind: AlertKind): String = prefs.getString("sound-${kind.key}", null) ?: kind.usual
+    fun setSound(kind: AlertKind, sound: String) = prefs.edit().putString("sound-${kind.key}", sound).apply()
+
     /** The terminal's text size in sp; 0 fits the computer's terminal to the phone's width. */
     var textSize: Float
         get() = prefs.getFloat("textSize", 0f)
@@ -105,10 +120,6 @@ class Store(context: Context) {
         set(v) = prefs.edit().putBoolean("wrap", v).apply()
 
     /** "system", "light" or "dark". */
-    /** The sound an alert plays (see [AlertSounds]). */
-    fun sound(kind: AlertKind): String = prefs.getString("sound-${kind.key}", null) ?: kind.usual
-    fun setSound(kind: AlertKind, sound: String) = prefs.edit().putString("sound-${kind.key}", sound).apply()
-
     var theme: String
         get() = prefs.getString("theme", null) ?: "system"
         set(v) = prefs.edit().putString("theme", v).apply()
@@ -136,7 +147,7 @@ class Store(context: Context) {
 
 /** What kind of trouble reaching a computer is: each has its own screen and way out. */
 enum class Problem {
-    /** No address answered: Tailscale off on one side, the computer asleep, Zendr closed. */
+    /** It didn't answer: no internet on one side, the computer asleep, Zendr closed. */
     Offline,
     /** The computer has a new pairing code, so this phone's token stopped working. */
     Unpaired,
@@ -158,7 +169,19 @@ class ApiError(message: String, val kind: Problem = Problem.Server) : Exception(
 fun Throwable.problem(): Problem = (this as? ApiError)?.kind ?: Problem.Offline
 
 object Api {
-    /** Calls the computer, trying the address that worked last, then each of the others. */
+    /** Stands for the computer's key among its addresses ([Computer.lastHost]). */
+    const val BY_KEY = "key"
+
+    /** The ways to reach it: the one that worked last, its key, then each address. */
+    fun ways(c: Computer): List<String> =
+        (listOfNotNull(c.lastHost, BY_KEY.takeIf { c.node != null }) + c.hosts).distinct().filter { it != BY_KEY || c.node != null }
+
+    /** What to say when nothing answered. */
+    fun unreachable(c: Computer): String =
+        if (c.node != null) "Can't reach ${c.name}. Check that it's on, with Zendr open."
+        else "Can't reach ${c.name}. It was paired by an older Zendr: update it there, then scan its code again."
+
+    /** Calls the computer, one way after another until it answers. */
     suspend fun call(
         store: Store?,
         c: Computer,
@@ -166,23 +189,32 @@ object Api {
         path: String,
         body: JSONObject? = null,
     ): JSONObject = withContext(Dispatchers.IO) {
-        val order = (listOfNotNull(c.lastHost) + c.hosts).distinct()
         var refused: String? = null
-        for (host in order) {
+        for (host in ways(c)) {
             try {
-                val r = request(host, c.port, c.token, method, path, body)
+                val r = if (host == BY_KEY) {
+                    Http.answer(Anywhere.request(c.node!!, Http.request(method, path, c.token, body?.toString()))).let { check(it.code, it.body) }
+                } else {
+                    request(host, c.port, c.token, method, path, body)
+                }
                 if (host != c.lastHost) store?.remember(c.id, host)
                 return@withContext r
             } catch (e: Refused) {
                 refused = e.message
+            } catch (e: Unsure) {
+                // It may have arrived: another try could type it twice.
+                if (body != null) throw ApiError("${c.name} stopped answering. Look at the screen before sending it again.", Problem.Offline)
             } catch (e: IOException) {
                 // Not this address: try the next.
             }
         }
-        throw ApiError(refused ?: "Can't reach ${c.name}. Check that Zendr is open there and Tailscale is on here.", Problem.Offline)
+        throw ApiError(refused ?: unreachable(c), Problem.Offline)
     }
 
     private class Refused(message: String) : IOException(message)
+
+    /** The request went out, and no answer came. */
+    class Unsure(cause: Throwable) : IOException("no answer", cause)
 
     private fun request(host: String, port: Int, token: String, method: String, path: String, body: JSONObject?): JSONObject {
         val h = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
@@ -196,25 +228,34 @@ object Api {
             if (body != null) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
-                conn.outputStream.use { it.write(body.toString().toByteArray()) }
             }
-            val code = conn.responseCode
-            val text = (if (code < 400) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
-            when {
-                code == 401 -> throw ApiError("This phone isn't paired with it any more. Scan its code again.", Problem.Unpaired)
-                // Answered only over Tailscale: another address may work.
-                code == 403 -> throw Refused(errorText(json) ?: "That computer only answers over Tailscale.")
-                code == 404 -> throw ApiError("Zendr on the computer is older than this app. Update it there.", Problem.Outdated)
-                code >= 400 -> {
-                    val said = errorText(json) ?: "The computer said: error $code"
-                    throw ApiError(said, if (said.contains("no terminal", ignoreCase = true)) Problem.Gone else Problem.Server)
-                }
+            conn.connect()
+            val (code, text) = try {
+                if (body != null) conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                conn.responseCode to (if (conn.responseCode < 400) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            } catch (e: IOException) {
+                throw Unsure(e)
             }
-            return json
+            return check(code, text)
         } finally {
             conn.disconnect()
         }
+    }
+
+    /** The answer, or the trouble it tells of. */
+    private fun check(code: Int, text: String): JSONObject {
+        val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+        when {
+            code == 401 -> throw ApiError("This phone isn't paired with it any more. Scan its code again.", Problem.Unpaired)
+            // It doesn't answer on this address: another may work.
+            code == 403 -> throw Refused(errorText(json) ?: "That computer doesn't answer this phone here.")
+            code == 404 -> throw ApiError("Zendr on the computer is older than this app. Update it there.", Problem.Outdated)
+            code >= 400 -> {
+                val said = errorText(json) ?: "The computer said: error $code"
+                throw ApiError(said, if (said.contains("no terminal", ignoreCase = true)) Problem.Gone else Problem.Server)
+            }
+        }
+        return json
     }
 
     fun errorText(j: JSONObject): String? = when (val e = j.opt("error")) {

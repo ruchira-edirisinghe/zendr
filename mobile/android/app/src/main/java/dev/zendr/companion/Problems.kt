@@ -4,7 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -54,23 +55,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Tailscale on this phone: is it on, and opening it. */
-object Tailscale {
-    const val PACKAGE = "com.tailscale.ipn"
-
-    /** True when a VPN (Tailscale is one on Android) is up on this phone; null when it can't tell. */
-    @Suppress("DEPRECATION")
+/** This phone's internet: is it on, and Android's switches for it. */
+object Internet {
+    /** True when a network that reaches the internet is up on this phone; null when it can't tell. */
     fun on(context: Context): Boolean? = runCatching {
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     }.getOrNull()
 
-    /** Opens the Tailscale app, or its store page when it isn't installed. */
+    /** Android's panel with Wi-Fi and mobile data, or its settings on an older one. */
     fun open(context: Context) {
-        val app = context.packageManager.getLaunchIntentForPackage(PACKAGE)
-        val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$PACKAGE"))
-        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$PACKAGE"))
-        for (i in listOfNotNull(app, store, web)) {
+        val panel = if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY) else null
+        for (i in listOfNotNull(panel, Intent(Settings.ACTION_WIRELESS_SETTINGS))) {
             if (runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
         }
     }
@@ -80,13 +76,14 @@ object Tailscale {
 const val HELP_AFTER = 2
 
 /**
- * "This isn't working": what to check when the phone can't reach a computer (Tailscale on both,
- * the same account, Zendr open there), then try again.
+ * "This isn't working": what to check when the phone can't reach a computer (internet here, the
+ * computer awake, Zendr open there), then try again. [byKey]: it was paired by its key; without
+ * one (an older Zendr's code) it answers only on the network it was paired on.
  */
 @Composable
-fun ConnectionHelp(name: String, onRetry: () -> Unit, onClose: () -> Unit) {
+fun ConnectionHelp(name: String, byKey: Boolean, onRetry: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
-    val here = remember { Tailscale.on(context) }
+    val here = remember { Internet.on(context) }
     AlertDialog(
         onDismissRequest = onClose,
         icon = { ProblemArt(Problem.Offline, width = 168.dp) },
@@ -95,21 +92,22 @@ fun ConnectionHelp(name: String, onRetry: () -> Unit, onClose: () -> Unit) {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("This phone and $name aren't talking right now. Check these, then try again:", fontSize = 14.sp)
                 CheckItem(
-                    1, here, "Tailscale is on, on this phone",
+                    1, here, "This phone is online",
                     when (here) {
-                        false -> "It looks off. Open Tailscale and connect."
-                        true -> "It's on."
-                        null -> "Open Tailscale and check it says Connected."
+                        false -> "It looks offline. Turn on Wi-Fi or mobile data."
+                        true -> "It is."
+                        null -> "Any Wi-Fi or mobile data will do."
                     },
                 )
-                CheckItem(2, null, "Tailscale is on, on the computer", "Signed in to the same account as this phone.")
-                CheckItem(3, null, "Zendr is open on the computer", "With Settings → Phone turned on, and the computer awake.")
+                CheckItem(2, null, "The computer is awake and online", "It can't answer while it sleeps.")
+                CheckItem(3, null, "Zendr is open on the computer", "In the tray is fine. Settings → Phone should be on.")
+                if (!byKey) CheckItem(4, false, "Scan its code again", "It was paired by an older Zendr, which answers only on its own network or over Tailscale. Update Zendr there first.")
             }
         },
         confirmButton = { Button(onClick = onRetry) { Text("Try again") } },
         dismissButton = {
             Row {
-                TextButton(onClick = { Tailscale.open(context) }) { Text("Open Tailscale") }
+                if (here == false) TextButton(onClick = { Internet.open(context) }) { Text("Internet settings") }
                 TextButton(onClick = onClose) { Text("Close") }
             }
         },
@@ -224,7 +222,7 @@ fun ProblemView(
     val uri = LocalUriHandler.current
     val (title, body) = when (problem) {
         Problem.Offline -> "Can't reach $name" to
-            "This phone and $name aren't connected right now. Check that Tailscale is on, on both, and that Zendr is open on the computer."
+            "This phone and $name aren't connected right now. Check that both are online and that Zendr is open on the computer."
         Problem.Unpaired -> "This phone was unpaired" to
             "$name has a new pairing code, so this phone can't get in any more. Show the code in Settings → Phone on the computer and scan it again."
         Problem.Gone -> "This session has ended" to

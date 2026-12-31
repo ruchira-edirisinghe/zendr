@@ -493,7 +493,7 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
         }
     }
 
-    if (help) ConnectionHelp(computerName.ifEmpty { "the computer" }, onRetry = { help = false; refreshNow++ }, onClose = { help = false })
+    if (help) ConnectionHelp(computerName.ifEmpty { "the computer" }, computer()?.node != null, onRetry = { help = false; refreshNow++ }, onClose = { help = false })
 }
 
 /** The rest of a suggested command after what's typed, in grey (Warp's ghost text). */

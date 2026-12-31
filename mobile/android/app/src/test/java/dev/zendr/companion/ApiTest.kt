@@ -29,6 +29,38 @@ class ApiTest {
         assertEquals(7425, Computer.fromLink("zendr://pair?token=0123456789abcdef0123&hosts=a&port=99999")!!.port)
     }
 
+    private val key = "ae58ff8833241ac82d6ff7611046ed67b5072d142c588d0063e942d9a75502b6"
+
+    @Test fun aKeyIsEnoughToReachIt() {
+        val c = Computer.fromLink("zendr://pair?v=1&name=PC&port=7425&token=0123456789abcdef0123&hosts=&node=$key")!!
+        assertEquals(key, c.node)
+        assertEquals(listOf(Api.BY_KEY), Api.ways(c))
+        assertEquals(c, Computer.fromJson(JSONObject(c.toJson().toString())))
+        // With addresses too: the way that worked last first, each once.
+        val both = Computer.fromLink("$link&node=$key")!!
+        assertEquals(listOf(Api.BY_KEY, "my-pc.tail1234.ts.net", "100.101.102.103"), Api.ways(both))
+        assertEquals(listOf("100.101.102.103", Api.BY_KEY, "my-pc.tail1234.ts.net"), Api.ways(both.copy(lastHost = "100.101.102.103")))
+        // One paired by an older Zendr has no key.
+        assertEquals(listOf("my-pc.tail1234.ts.net", "100.101.102.103"), Api.ways(Computer.fromLink(link)!!))
+        assertNull(Computer.fromLink("zendr://pair?token=0123456789abcdef0123&hosts=&node=short"))
+        assertNull(Computer.fromLink("zendr://pair?token=0123456789abcdef0123&hosts=&node=${key.dropLast(1)}%2F")) // not a key
+    }
+
+    @Test fun writesARequestAndReadsItsAnswer() {
+        val asked = String(Http.request("POST", "/api/send", "tok", """{"text":"héllo"}"""))
+        assertEquals("POST /api/send HTTP/1.1", asked.substringBefore("\r\n"))
+        assertEquals(true, asked.contains("Authorization: Bearer tok\r\n") && asked.contains("Content-Length: 17\r\n") && asked.endsWith("\r\n\r\n{\"text\":\"héllo\"}"))
+        assertEquals(true, String(Http.request("GET", "/api/state", "tok", null)).endsWith("Connection: close\r\n\r\n"))
+
+        val a = Http.answer("HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"a\":\"é\"}x".toByteArray())
+        assertEquals(200, a.code)
+        assertEquals("{\"a\":\"é\"}x", a.body)
+        assertEquals("abcde", Http.answer("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n".toByteArray()).body)
+        for (bad in listOf("", "HTTP/1.1 200 OK\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc", "nonsense\r\n\r\n")) {
+            assertNotNull(bad, runCatching { Http.answer(bad.toByteArray()) }.exceptionOrNull())
+        }
+    }
+
     @Test fun keepsAComputerThroughJson() {
         val c = Computer.fromLink(link)!!.copy(lastHost = "100.101.102.103")
         assertEquals(c, Computer.fromJson(JSONObject(c.toJson().toString())))

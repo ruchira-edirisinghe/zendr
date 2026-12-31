@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
             Store(this).computers().singleOrNull()?.let { screen = Screen.Sessions(it.id) }
         }
         handle(intent)
+        Anywhere.prepare(this)
         Appearance.load(Store(this))
         setContent {
             // The status and navigation bars' icons follow light or dark, as the app does.
@@ -241,8 +242,8 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
     var computers by remember { mutableStateOf(store.computers()) }
     var summary by remember { mutableStateOf<Map<String, Pair<String, Boolean>>>(emptyMap()) }
     var alerts by remember { mutableStateOf(store.alerts) }
-    var forget by remember { mutableStateOf<Computer?>(null) }
     var sounds by remember { mutableStateOf(false) }
+    var forget by remember { mutableStateOf<Computer?>(null) }
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
@@ -282,8 +283,8 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
         LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Notifications, null, tint = if (alerts) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
@@ -303,7 +304,6 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
                             }
                         })
                     }
-                }
                     if (alerts) {
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         Row(Modifier.fillMaxWidth().clickable { sounds = true }.padding(start = 54.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -312,6 +312,7 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
                         }
                     }
                     }
+                }
             }
             if (computers.isEmpty()) {
                 item {
@@ -319,7 +320,7 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
                         Text("No computers yet", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "On your computer, open Zendr, then Settings → Phone → Show pairing code. Then tap Add computer here and scan it.",
+                            "On your computer, open Zendr, then Settings → Phone, and turn it on. Then tap Add computer here and scan the code.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp,
                         )
                     }
@@ -352,9 +353,9 @@ fun HomeScreen(store: Store, onOpen: (Computer) -> Unit, onAdd: () -> Unit, onAb
         }
     }
 
-    forget?.let { c ->
     if (sounds) SoundPicker(store) { sounds = false }
 
+    forget?.let { c ->
         AlertDialog(
             onDismissRequest = { forget = null },
             title = { Text("Forget ${c.name}?") },
@@ -409,9 +410,9 @@ fun PairScreen(store: Store, link: String?, onDone: (Computer?) -> Unit) {
         )
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Step(1, "On the computer, install Tailscale and sign in. Do the same on this phone, with the same account.")
-            Step(2, "In Zendr on the computer, open Settings → Phone and click Show pairing code.")
-            Step(3, "Scan the code. The 6-letter code under it should match the one on the computer.")
+            Step(1, "In Zendr on the computer, open Settings → Phone and turn it on. A code shows there.")
+            Step(2, "Scan it. The 6 letters under it should match the ones on the computer.")
+            Text("That's all: it works from any Wi-Fi or mobile data, with no VPN and no account.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(
                 onClick = { scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code in Zendr → Settings → Phone").setBeepEnabled(false).setOrientationLocked(false)) },
                 enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
@@ -428,7 +429,7 @@ fun PairScreen(store: Store, link: String?, onDone: (Computer?) -> Unit) {
     }
 
     help?.let { c ->
-        ConnectionHelp(c.name, onRetry = { help = null; pair(text) }, onClose = { help = null })
+        ConnectionHelp(c.name, c.node != null, onRetry = { help = null; pair(text) }, onClose = { help = null })
     }
 }
 
@@ -586,7 +587,7 @@ fun SessionsScreen(
         }
     }
 
-    if (help) ConnectionHelp(name, onRetry = { help = false; tick++ }, onClose = { help = false })
+    if (help) ConnectionHelp(name, computer?.node != null, onRetry = { help = false; tick++ }, onClose = { help = false })
 }
 
 @Composable
