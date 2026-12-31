@@ -49,6 +49,9 @@ export default class Launch extends View {
 
   async load(cx) {
     try { const l = JSON.parse((await readTextFile(this.file())) ?? "[]"); this.list = Array.isArray(l) ? l : []; } catch { this.list = []; }
+    // The overview opens one by name.
+    const wanted = props()?.open && this.list.find((s) => s.name === props().open);
+    if (wanted) { this.open(wanted, cx); return; }
     cx.notify();
   }
 
