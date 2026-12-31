@@ -125,7 +125,7 @@ export default class Hub extends View {
     cx.notify();
   }
 
-  // The coordinator starts with Zendr and stays at the top of the sidebar, or not (settings.json).
+  // The coordinator starts with Zendr and runs behind the hub, or not (settings.json).
   async keepOn(on, cx) {
     const file = `${appHome()}/settings.json`, raw = await readTextFile(file).catch(() => null);
     try {
@@ -223,7 +223,7 @@ export default class Hub extends View {
             : "A Claude Code session that plans the work and messages your other agents."))
           .child(outline(t, "hub-start", "Start coordinator", () => { this.to = COORDINATOR; run("review-tabs.coordinator"); }, { icon: "mods/hub/crown.svg", tip: "Open a new space running Claude Code as the coordinator" })))
         .child(h_flex().px(4).pt(12).gap(12).items_center()
-          .child(v_flex().flex_1().min_w(0).gap(1).child(div().text_size(13).font_semibold().child("Always on")).child(div().text_size(12).line_height("16px").text_color(t.muted).child("Starts with Zendr and stays at the top of the sidebar.")))
+          .child(v_flex().flex_1().min_w(0).gap(1).child(div().text_size(13).font_semibold().child("Always on")).child(div().text_size(12).line_height("16px").text_color(t.muted).child("Starts with Zendr and works from here.")))
           .child(toggle(t, "hub-always", (shared("zendr.features") ?? {}).coordinator_always === true, (on, cx) => { this.keepOn(on, cx); })))
         .child(section(t, "Agents", others.length ? count(t, others.length) : null))
         .when(this.bridge === null && !others.length, el => el.child(boneRows(t, "hub-loading", 3)))

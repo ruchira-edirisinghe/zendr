@@ -84,8 +84,8 @@ export function tone(t, status) {
 
 // Settings → Features: each on unless turned off; the separate Agents list only when turned on.
 const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
-// The space the coordinator's own card stands for (mods/coordinator), if it has one.
-const coordinatorCard = () => ((shared("zendr.features") ?? {}).coordinator_always === true ? shared("coordinator")?.space ?? null : null);
+// The space of a coordinator that's always on: the Hub shows it, so this list leaves it out.
+const hubCoordinator = () => ((shared("zendr.features") ?? {}).coordinator_always === true && feature("hub") ? shared("coordinator")?.space ?? null : null);
 const nesting = () => (shared("zendr.features") ?? {}).agents_list !== true;
 
 // A session's colour (mods/session-color): its own, else its space's avatar colour.
@@ -675,7 +675,7 @@ export default class Spaces extends View {
       }
       this.ordering.machines = [...moved];
     }
-    const own = coordinatorCard();
+    const own = hubCoordinator();
     return out.filter(r => this.shown.has(r.w.id) && r.w.id !== own);
   }
 
@@ -928,7 +928,7 @@ export default class Spaces extends View {
     const t = theme();
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
-    const every = spaces(), own = coordinatorCard(), sp = every.filter(p => p.id !== own);
+    const every = spaces(), own = hubCoordinator(), sp = every.filter(p => p.id !== own);
     const ids = new Set(every.map(p => p.id));
     const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
     let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;

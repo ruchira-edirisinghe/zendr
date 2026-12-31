@@ -22,17 +22,6 @@
           "window_drag": true
         },
         {
-          "id": "coordinator",
-          "type": "block",
-          "content": {
-            "mod": "coordinator"
-          },
-          "size": {
-            "px": 140
-          },
-          "hidden": true
-        },
-        {
           "id": "sidebar-lists",
           "type": "column",
           "children": [

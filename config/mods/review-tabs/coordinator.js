@@ -1,5 +1,5 @@
-// Settings → Features, or the hub: the coordinator starts with Zendr and stays at the top of the
-// sidebar (mods/coordinator). Its session lives in a space of its own, named after it.
+// Settings → Features, or the hub: the coordinator starts with Zendr and works from the hub. Its
+// session lives in a space of its own, named after it, which the Sessions list leaves out.
 import { appHome, exec, hc, panes, run, sessionBridgeDir, shared, setShared, spaces, window } from "herdr";
 import { claudeArgv } from "./ui.js";
 

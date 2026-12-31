@@ -210,9 +210,6 @@ export default class Tabs extends View {
     // Agents live in the Sessions list, under their spaces, unless the separate list is turned on.
     const list = find(layout(), "agents"), separate = f?.agents_list === true;
     if (list && Boolean(list.hidden) === separate) run(separate ? "layout.show" : "layout.hide", { id: "agents" });
-    // The coordinator's card at the top of the sidebar, while it's kept on.
-    const lead = find(layout(), "coordinator"), kept = f?.coordinator_always === true;
-    if (lead && Boolean(lead.hidden) === kept) run(kept ? "layout.show" : "layout.hide", { id: "coordinator" });
     // The line along the bottom (machine, branch, agents) only when asked for.
     const bar = find(layout(), "status");
     if (bar && Boolean(bar.hidden) === (f?.status_bar === true)) run(f?.status_bar === true ? "layout.show" : "layout.hide", { id: "status" });
