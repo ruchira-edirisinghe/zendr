@@ -96,9 +96,10 @@ fn preset(name: &str) -> Option<&'static Palette> {
 /// The shipped theme files (defaults/themes), written to `themes/` when missing.
 const THEMES: &[(&str, &str)] = &[
     ("atom-one-dark", include_str!("../defaults/themes/atom-one-dark.json")),
-    ("win98", include_str!("../defaults/themes/win98.json")),
+    ("charcoal", include_str!("../defaults/themes/charcoal.json")),
+    ("charcoal-light", include_str!("../defaults/themes/charcoal-light.json")),
 ];
-pub const SHIPPED_THEMES: &[&str] = &["atom-one-dark", "win98"];
+pub const SHIPPED_THEMES: &[&str] = &["atom-one-dark", "charcoal", "charcoal-light"];
 
 /// `themes/<name>.json`: a palette, plus `colors` overrides like settings.json's.
 #[derive(Deserialize)]
@@ -130,39 +131,28 @@ const PREVIOUS_THEMES: &[(&str, &str)] = &[
   ]
 }
 "##),
-    ("win98", r##"{
-  "background": "#ffffff",
-  "foreground": "#c0c0c0",
-  "selection": "#000080",
-  "cursor": "#c0c0c0",
-  "ansi": [
-    "#000000", "#aa0000", "#00aa00", "#aa5500", "#0000aa", "#aa00aa", "#00aaaa", "#aaaaaa",
-    "#555555", "#ff5555", "#55ff55", "#ffff55", "#5555ff", "#ff55ff", "#55ffff", "#ffffff"
-  ],
-  "colors": {
-    "foreground": "#000000",
-    "surface": "#c0c0c0",
-    "popover": "#c0c0c0",
-    "raised": "#dfdfdf",
-    "hover": "#dfdfdf",
-    "border": "#808080",
-    "input": "#ffffff",
-    "muted": "#404040",
-    "dim": "#808080",
-    "accent": "#000080",
-    "accent_foreground": "#ffffff",
-    "ring": "#000000",
-    "working": "#808000",
-    "blocked": "#ff0000",
-    "done": "#0000ff",
-    "idle": "#808080",
-    "unknown": "#808080"
-  }
-}
-"##),
 ];
 
+/// Files Zendr shipped once and doesn't any more, with the fingerprints they
+/// shipped with: one still like that is taken away, an edited one is yours.
+const RETIRED: &[(&str, &[&str])] = &[
+    ("themes/win98.json", &["e85289ec8aff0bde", "6f4c38ef6e9bc187"]),
+    ("layouts/win98.svg", &["7d0f2d80beaa2603"]),
+];
+
+fn remove_retired(home: &std::path::Path, files: &[(&str, &[&str])]) {
+    for (name, shipped) in files {
+        let path = home.join(name);
+        // Some builds shipped them with Windows line endings.
+        let unix = |text: String| text.replace("\r\n", "\n");
+        if std::fs::read_to_string(&path).is_ok_and(|t| shipped.contains(&crate::mods::fingerprint(unix(t).as_bytes()).as_str())) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 pub fn install_themes() {
+    remove_retired(&crate::mods::app_dir(), RETIRED);
     let _ = std::fs::create_dir_all(crate::mods::app_dir().join("themes"));
     for (name, text) in THEMES {
         install_theme(&theme_path(name), name, text);
@@ -226,13 +216,27 @@ fn shipped_theme_upgrades_preserve_personal_edits() {
         std::fs::write(&path, previous).unwrap();
         install_theme(&path, name, current);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), current);
-        let edited = previous.replace("#abb2bf", "#abcdef").replace("#c0c0c0", "#abcdef");
+        let edited = previous.replace("#abb2bf", "#abcdef");
         std::fs::write(&path, &edited).unwrap();
         install_theme(&path, name, current);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
         std::fs::remove_file(&path).unwrap();
     }
     std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn files_no_longer_shipped_go_unless_edited() {
+    let home = std::env::temp_dir().join(format!("herdr-retired-{}", std::process::id()));
+    std::fs::create_dir_all(home.join("themes")).unwrap();
+    let theme = home.join("themes/win98.json");
+    std::fs::write(&theme, "{ \"mine\": true }").unwrap();
+    remove_retired(&home, RETIRED);
+    assert!(theme.exists());
+    let mine = crate::mods::fingerprint(b"{ \"mine\": true }");
+    remove_retired(&home, &[("themes/win98.json", &[mine.as_str()])]);
+    assert!(!theme.exists());
+    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[test]
@@ -337,7 +341,7 @@ fn resolve(p: &Palette, overrides: &BTreeMap<String, String>) -> Theme {
         ("border", border),
         ("input", input),
         ("muted", hex(mix(bg, fg, if light { 0.66 } else { 0.6 }))),
-        ("dim", hex(mix(bg, fg, if light { 0.46 } else { 0.38 }))),
+        ("dim", hex(mix(bg, fg, if light { 0.56 } else { 0.38 }))),
         ("accent", hex(p.ansi[4])),
         ("accent_foreground", hex(bg)),
         ("solid", hex(fg)),
@@ -376,6 +380,9 @@ pub struct Person {
     /// The herdr-core to use, when it isn't where Herdr looks (core_bin.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub core: Option<String>,
+    /// Windows only: the WSL distribution that runs "This computer" (wsl.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<String>,
     /// Fonts for layouts that don't set their own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
@@ -389,6 +396,8 @@ pub struct Person {
     pub font_weight_bold: Option<u16>,
     /// Enable programming ligatures in terminal fonts.
     pub font_ligatures: bool,
+    /// Reorder right-to-left text in terminal panes.
+    pub terminal_rtl: bool,
     /// Cell height multiplier, 0.8..2.
     pub terminal_line_height: f32,
     /// Cell width multiplier, 0.8..2.
@@ -407,21 +416,112 @@ pub struct Person {
     /// Copy a mouse selection to the clipboard when the button is released.
     #[serde(skip_serializing_if = "is_true")]
     pub copy_on_select: bool,
+    /// Windows: a key that shows Zendr from anywhere, and puts it away again (summon.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summon_key: Option<String>,
+    /// Whether things slide and fade as they come and go.
+    #[serde(skip_serializing_if = "Motion::is_system")]
+    pub motion: Motion,
+    /// The icon by the clock (tray.rs).
+    #[serde(skip_serializing_if = "is_true")]
+    pub tray: bool,
+    #[serde(skip_serializing_if = "CloseButton::is_ask")]
+    pub close_button: CloseButton,
+    /// Don't let the computer sleep while an agent works (awake.rs).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_awake: bool,
+    /// Ask before pasting several lines into a program that runs each as it arrives.
+    #[serde(skip_serializing_if = "is_true")]
+    pub paste_guard: bool,
+    /// What pasting a copied image does in a terminal on this computer.
+    #[serde(skip_serializing_if = "PasteImages::is_default")]
+    pub paste_images: PasteImages,
     /// A draggable scroll position thumb at a terminal pane's right edge.
     #[serde(skip_serializing_if = "is_true")]
     pub pane_scrollbars: bool,
     /// Minimum terminal text contrast ratio; 1 leaves program colors unchanged.
     pub minimum_contrast: f32,
+    /// Quiet the bright colors programs use, and give an agent's question and its answers
+    /// each a quiet color of their own (vt.rs).
+    pub calm_colors: bool,
     /// macOS Option sends Alt shortcuts, or follows the keyboard layout.
     #[serde(skip_serializing_if = "OptionAsAlt::is_auto")]
     pub option_as_alt: OptionAsAlt,
     /// Light or dark: the system's, or one always.
     #[serde(skip_serializing_if = "Appearance::is_system")]
     pub appearance: Appearance,
+    #[serde(skip_serializing_if = "UpdateMode::is_auto")]
+    pub updates: UpdateMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<crate::layout::ThemeChoice>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colors: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub layouts: serde_json::Value,
+}
+
+/// Whether the window animates: as the system asks, always, or never.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    System,
+    Full,
+    Reduced,
+}
+
+impl Motion {
+    fn is_system(&self) -> bool {
+        *self == Self::System
+    }
+
+    pub fn apply(self, cx: &mut gpui::App) {
+        use gpui_base::ReduceMotionPreference as P;
+        gpui_base::set_reduce_motion_preference(match self {
+            Self::System => P::System,
+            Self::Full => P::Allow,
+            Self::Reduced => P::Reduce,
+        }, cx);
+    }
+}
+
+/// What the window's close button does (window/closing.rs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseButton {
+    #[default]
+    Ask,
+    /// Puts the window away; Zendr stays by the clock.
+    Tray,
+    Quit,
+}
+
+impl CloseButton {
+    fn is_ask(&self) -> bool {
+        *self == Self::Ask
+    }
+}
+
+/// How a copied image reaches a program here: saved to a file whose path is
+/// pasted, or as the Ctrl+V key for programs that read the clipboard themselves.
+/// Claude Code reads it on macOS and Linux; on Windows it doesn't on Ctrl+V.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PasteImages {
+    File,
+    Key,
+}
+
+impl Default for PasteImages {
+    fn default() -> Self {
+        if cfg!(windows) { Self::File } else { Self::Key }
+    }
+}
+
+impl PasteImages {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -431,6 +531,21 @@ pub enum Appearance {
     System,
     Light,
     Dark,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateMode {
+    #[default]
+    Auto,
+    Notify,
+    Off,
+}
+
+impl UpdateMode {
+    fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
 }
 
 impl Appearance {
@@ -467,11 +582,13 @@ impl Default for Person {
             sounds: Sounds::default(),
             notifications: Notifications::default(),
             core: None,
+            wsl: None,
             font: None,
             font_size: None,
             font_weight: None,
             font_weight_bold: None,
             font_ligatures: false,
+            terminal_rtl: false,
             terminal_line_height: 1.0,
             terminal_cell_width: 1.0,
             terminal_scroll_speed: 1.0,
@@ -479,12 +596,22 @@ impl Default for Person {
             telemetry: true,
             clipboard_write: true,
             copy_on_select: true,
+            summon_key: None,
+            motion: Motion::System,
+            tray: true,
+            close_button: CloseButton::Ask,
+            keep_awake: false,
+            paste_guard: true,
+            paste_images: PasteImages::default(),
             pane_scrollbars: true,
             minimum_contrast: 1.0,
+            calm_colors: true,
             option_as_alt: OptionAsAlt::Auto,
             appearance: Appearance::System,
+            updates: UpdateMode::Auto,
             theme: None,
             colors: BTreeMap::new(),
+            layouts: serde_json::Value::Null,
         }
     }
 }
@@ -501,6 +628,7 @@ pub struct Settings {
     /// The terminals' bold text weight.
     pub font_weight_bold: u16,
     pub font_ligatures: bool,
+    pub terminal_rtl: bool,
     /// Cell height multiplier, 0.8..2.
     pub terminal_line_height: f32,
     /// Cell width multiplier, 0.8..2.
@@ -528,8 +656,13 @@ pub struct Settings {
     pub terminal_opacity: f32,
     pub clipboard_write: bool,
     pub copy_on_select: bool,
+    pub paste_guard: bool,
+    pub paste_images: PasteImages,
     pub minimum_contrast: f32,
+    pub calm_colors: bool,
     pub option_as_alt: OptionAsAlt,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<String>,
     pub sounds: Sounds,
 }
 
@@ -544,6 +677,9 @@ pub struct Sounds {
     pub done: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// 0 to 1; unset: 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f32>,
 }
 
 /// Notification preferences (settings.json `notifications`). The app reads how long a
@@ -578,6 +714,21 @@ impl Notifications {
         self.rest.get(kind).and_then(|k| k.get("sound")).and_then(serde_json::Value::as_bool).unwrap_or(true)
     }
 
+    /// When the system's own notifications are used too: `away` (unset), `always` or `off`.
+    pub fn system(&self) -> Option<&str> {
+        self.rest.get("system").and_then(serde_json::Value::as_str)
+    }
+
+    /// Whether alerts also go to the person's Telegram Saved Messages.
+    pub fn telegram(&self) -> bool {
+        self.rest.get("telegram").and_then(serde_json::Value::as_bool) == Some(true)
+    }
+
+    /// Whether `kind` pops up at all.
+    pub fn popup(&self, kind: &str) -> bool {
+        self.rest.get(kind).and_then(|k| k.get("popup")).and_then(serde_json::Value::as_bool).unwrap_or(true)
+    }
+
     /// How long a toast stays, in ms: None until it's clicked.
     pub fn toast_ms(&self, level: Option<&str>) -> Option<f64> {
         match self.toast_seconds {
@@ -590,7 +741,7 @@ impl Notifications {
 
 impl Default for Sounds {
     fn default() -> Self {
-        Sounds { enabled: true, done: None, blocked: None }
+        Sounds { enabled: true, done: None, blocked: None, volume: None }
     }
 }
 
@@ -602,6 +753,7 @@ impl Default for Settings {
             font_weight: 500,
             font_weight_bold: 700,
             font_ligatures: false,
+            terminal_rtl: false,
             terminal_line_height: 1.0,
             terminal_cell_width: 1.0,
             terminal_scroll_speed: 1.0,
@@ -618,8 +770,12 @@ impl Default for Settings {
             terminal_opacity: 1.0,
             clipboard_write: true,
             copy_on_select: true,
+            paste_guard: true,
+            paste_images: PasteImages::default(),
             minimum_contrast: 1.0,
+            calm_colors: true,
             option_as_alt: OptionAsAlt::Auto,
+            wsl: crate::wsl::active().map(str::to_owned),
             sounds: Sounds::default(),
         }
     }
@@ -646,6 +802,7 @@ impl Settings {
             font_weight: look.font_weight.or(person.font_weight).unwrap_or(d.font_weight),
             font_weight_bold: look.font_weight_bold.or(person.font_weight_bold).unwrap_or(d.font_weight_bold),
             font_ligatures: person.font_ligatures,
+            terminal_rtl: person.terminal_rtl,
             terminal_line_height: look.terminal_line_height.unwrap_or(person.terminal_line_height).clamp(0.8, 2.0),
             terminal_cell_width: look.terminal_cell_width.unwrap_or(person.terminal_cell_width).clamp(0.8, 2.0),
             terminal_scroll_speed: look.terminal_scroll_speed.unwrap_or(person.terminal_scroll_speed).clamp(0.1, 5.0),
@@ -663,8 +820,12 @@ impl Settings {
             sounds: person.sounds.clone(),
             clipboard_write: person.clipboard_write,
             copy_on_select: person.copy_on_select,
+            paste_guard: person.paste_guard,
+            paste_images: person.paste_images,
             minimum_contrast: person.minimum_contrast,
+            calm_colors: person.calm_colors,
             option_as_alt: person.option_as_alt,
+            wsl: d.wsl,
         }
     }
 }
@@ -745,14 +906,20 @@ pub fn theme() -> Rc<Theme> {
     CURRENT.with(|c| c.borrow().1.clone())
 }
 
+const MISSING_COLOR: Hsla = gpui::hsla(0.83, 1.0, 0.5, 1.0);
+
 /// A theme color as GPUI paint (magenta if missing, so mistakes show).
 pub fn color(name: &str) -> Hsla {
-    theme().get(name).and_then(|v| parse_hex(v)).unwrap_or(gpui::hsla(0.83, 1.0, 0.5, 1.0))
+    theme().get(name).and_then(|v| parse_hex(v)).unwrap_or(MISSING_COLOR)
 }
 
 /// A theme color name, or a literal `#rrggbb[aa]`.
 pub fn color_or_literal(v: &str) -> Hsla {
-    parse_hex(v).unwrap_or_else(|| color(v))
+    try_color(v).unwrap_or(MISSING_COLOR)
+}
+
+pub(crate) fn try_color(v: &str) -> Option<Hsla> {
+    parse_hex(v).or_else(|| theme().get(v).and_then(|value| parse_hex(value)))
 }
 
 /// Reads settings.json (writing the defaults if it's missing), or says why it can't be used.
@@ -762,7 +929,33 @@ pub fn load_person() -> Result<Person, String> {
         let _ = crate::persist::write_atomic(&p, serde_json::to_string_pretty(&Person::default()).unwrap() + "\n");
     }
     let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-    let person: Person = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    parse_person(&text)
+}
+
+#[derive(Default, Deserialize)]
+pub struct ConnectionChoices {
+    pub wsl: Option<String>,
+    pub core: Option<String>,
+}
+
+pub fn load_connection_choices() -> Result<ConnectionChoices, String> {
+    let text = std::fs::read_to_string(path()).map_err(|e| e.to_string())?;
+    parse_connection_choices(&text)
+}
+
+fn parse_connection_choices(text: &str) -> Result<ConnectionChoices, String> {
+    let mut choices: ConnectionChoices = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    choices.wsl = normalize_wsl(choices.wsl);
+    Ok(choices)
+}
+
+fn normalize_wsl(wsl: Option<String>) -> Option<String> {
+    wsl.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty())
+}
+
+fn parse_person(text: &str) -> Result<Person, String> {
+    let mut person: Person = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    person.wsl = normalize_wsl(person.wsl);
     if !(ZOOM_MIN..=ZOOM_MAX).contains(&person.zoom) {
         return Err(format!("zoom {} is outside {ZOOM_MIN}..{ZOOM_MAX}", person.zoom));
     }
@@ -774,33 +967,125 @@ pub fn load_person() -> Result<Person, String> {
 pub fn telemetry_setting(person: &Result<Person, String>) -> bool {
     match person {
         Ok(p) => p.telemetry,
-        Err(_) => {
-            let raw = std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-            raw.and_then(|v| v.get("telemetry").and_then(serde_json::Value::as_bool)).unwrap_or(true)
-        }
+        Err(_) => raw_setting("telemetry").unwrap_or(true),
     }
 }
 
-pub fn write_person(person: &Person) -> std::io::Result<()> {
-    let path = path();
-    let previous = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".into(),
-        Err(e) => return Err(e),
-    };
-    crate::persist::write_atomic(&path, person_text(person, &previous)?)
+/// Honor an update choice even if another setting is invalid. Keep the current
+/// mode on reload if the update choice can't be read.
+pub fn updates_setting(person: &Result<Person, String>) -> Option<UpdateMode> {
+    match person {
+        Ok(person) => Some(person.updates),
+        Err(_) => read_updates_setting(&path()),
+    }
 }
 
-// Zoom writes replace app-owned fields, not preferences owned by mods.
+fn read_updates_setting(path: &std::path::Path) -> Option<UpdateMode> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(UpdateMode::Auto),
+        Err(_) => return None,
+    };
+    let raw: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).ok()?;
+    match raw.get("updates") {
+        Some(value) => UpdateMode::deserialize(value).ok(),
+        None => Some(UpdateMode::Auto),
+    }
+}
+
+fn raw_setting<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
+    let text = std::fs::read_to_string(path()).ok()?;
+    let raw: serde_json::Value = serde_json::from_str(&text).ok()?;
+    T::deserialize(raw.get(key)?).ok()
+}
+
+pub fn write_person(person: &Person) -> std::io::Result<()> {
+    edit_person_file(&path(), |raw| person_text(person, raw.unwrap_or("{}")).map(Some))
+}
+
+pub fn clear_wsl() -> std::io::Result<()> {
+    edit_person_file(&path(), |previous| {
+        let Some(previous) = previous else { return Ok(None) };
+        let mut raw: serde_json::Map<String, serde_json::Value> = serde_json::from_str(previous)?;
+        if raw.remove("wsl").is_none() { return Ok(None); }
+        Ok(Some(serde_json::to_string_pretty(&raw)? + "\n"))
+    })
+}
+
+pub fn remember_core(core: &str) -> std::io::Result<()> {
+    edit_person_file(&path(), |previous| {
+        let mut raw = validated_person_map(previous.unwrap_or("{}"))?;
+        raw.insert("core".into(), core.into());
+        Ok(Some(serde_json::to_string_pretty(&raw)? + "\n"))
+    })
+}
+
+fn validated_person_map(text: &str) -> std::io::Result<serde_json::Map<String, serde_json::Value>> {
+    parse_person(text).map_err(std::io::Error::other)?;
+    Ok(serde_json::from_str(text)?)
+}
+
+pub fn saved_layout_names(home: &std::path::Path) -> Option<std::collections::BTreeSet<String>> {
+    let text = crate::mod_files::read(&home.join("settings.json")).ok()??;
+    let settings = validated_person_map(&text).ok()?;
+    Some(settings.get("layouts").and_then(serde_json::Value::as_object)
+        .into_iter().flat_map(|layouts| layouts.keys().cloned()).collect())
+}
+
+pub fn layout_options_taken(name: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::AlreadyExists,
+        format!("{name:?} already has layout options in settings.json. Choose another name."))
+}
+
+#[derive(Debug)]
+pub struct CopyLayoutOptionsError {
+    pub error: std::io::Error,
+    // None when settings could not be read or validated.
+    pub has_choices: Option<bool>,
+}
+
+pub fn copy_layout_options(home: &std::path::Path, from: &str, to: &str) -> Result<(), CopyLayoutOptionsError> {
+    let mut has_choices = None;
+    edit_person_file(&home.join("settings.json"), |previous| {
+        let Some(previous) = previous else { return Ok(None) };
+        let mut raw = validated_person_map(previous)?;
+        let Some(layouts) = raw.get_mut("layouts").and_then(serde_json::Value::as_object_mut) else { return Ok(None) };
+        if layouts.contains_key(to) {
+            return Err(layout_options_taken(to));
+        }
+        let Some(options) = layouts.get(from).and_then(serde_json::Value::as_object) else { return Ok(None) };
+        has_choices = Some(!options.is_empty());
+        layouts.insert(to.into(), serde_json::Value::Object(options.clone()));
+        Ok(Some(serde_json::to_string_pretty(&raw)? + "\n"))
+    }).map_err(|error| CopyLayoutOptionsError { error, has_choices })
+}
+
+fn edit_person_file(path: &std::path::Path, mut edit: impl FnMut(Option<&str>) -> std::io::Result<Option<String>>) -> std::io::Result<()> {
+    let mut result = Ok(());
+    for _ in 0..3 {
+        let previous = crate::mod_files::read(path).map_err(std::io::Error::other)?;
+        let Some(text) = edit(previous.as_deref())? else { return Ok(()) };
+        result = crate::mod_files::write(path, &text, previous.as_deref()).map_err(std::io::Error::other);
+        if result.is_ok() {
+            break;
+        }
+    }
+    result
+}
+
+// App look changes keep the latest layout options and mod preferences.
 fn person_text(person: &Person, previous: &str) -> std::io::Result<String> {
     let old: Person = serde_json::from_str(previous)?;
     let mut raw: serde_json::Map<String, serde_json::Value> = serde_json::from_str(previous)?;
     if let serde_json::Value::Object(owned) = serde_json::to_value(old)? {
         for key in owned.keys() {
-            raw.remove(key);
+            if key != "layouts" {
+                raw.remove(key);
+            }
         }
     }
-    if let serde_json::Value::Object(owned) = serde_json::to_value(person)? {
+    if let serde_json::Value::Object(mut owned) = serde_json::to_value(person)? {
+        owned.remove("layouts");
         raw.extend(owned);
     }
     Ok(serde_json::to_string_pretty(&raw)? + "\n")
@@ -890,7 +1175,7 @@ pub fn note_fonts(names: Vec<String>) {
 }
 
 /// Font files the home brings: `fonts/` and each mod's `fonts/` (a layout's
-/// look travels with its mod, as Herdr 98's does). Loads the ones not loaded
+/// look travels with its mod). Loads the ones not loaded
 /// yet; true when any was.
 pub fn load_home_fonts(cx: &mut gpui::App) -> bool {
     static LOADED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -975,13 +1260,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reload_preserves_update_mode_when_settings_are_malformed() {
+        let root = crate::test_tmp().join(format!("herdr-settings-updates-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        assert_eq!(read_updates_setting(&path), Some(UpdateMode::Auto));
+        for (text, expected) in [
+            (r#"{"updates":"off",}"#, None),
+            (r#"{"updates":"invalid"}"#, None),
+            (r#"{"zoom":"bad","updates":"off"}"#, Some(UpdateMode::Off)),
+            (r#"{"zoom":"bad","updates":"notify"}"#, Some(UpdateMode::Notify)),
+            (r#"{"zoom":"bad"}"#, Some(UpdateMode::Auto)),
+            ("", None),
+            (" \n", None),
+        ] {
+            assert!(parse_person(text).is_err(), "{text:?}");
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(read_updates_setting(&path), expected, "{text:?}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn terminal_rtl_defaults_off_and_can_be_enabled() {
+        let person: Person = serde_json::from_str("{}").unwrap();
+        assert!(!Settings::compose(&person, &crate::layout::Look::default(), true).terminal_rtl);
+        assert!(!Settings::default().terminal_rtl);
+        let person: Person = serde_json::from_str(r#"{"terminal_rtl":true}"#).unwrap();
+        let saved = serde_json::to_string(&person).unwrap();
+        let restored: Person = serde_json::from_str(&saved).unwrap();
+        assert!(Settings::compose(&restored, &crate::layout::Look::default(), true).terminal_rtl);
+        assert!(serde_json::from_str::<Person>(r#"{"terminal_rtl":"yes"}"#).is_err());
+    }
+
+    #[test]
+    fn dim_text_uses_a_stronger_light_theme_color_and_respects_overrides() {
+        let contrast = |palette| {
+            let theme = resolve(palette, &BTreeMap::new());
+            let rgb = |name: &str| {
+                let color = u32::from_str_radix(&theme[name][1..], 16).unwrap();
+                crate::vt::Rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
+            };
+            crate::vt::contrast(rgb("dim"), rgb("chrome"))
+        };
+        let light = contrast(&PAPER);
+        let dark = contrast(&GRAPHITE);
+        assert!(light >= dark, "light sidebar contrast {light:.2} is below dark {dark:.2}");
+
+        let overrides = BTreeMap::from([("dim".into(), "#123456".into())]);
+        assert_eq!(resolve(&PAPER, &overrides)["dim"], "#123456");
+    }
+
+    #[test]
+    fn retrying_a_settings_edit_preserves_an_intervening_change() {
+        let root = crate::test_tmp().join(format!("herdr-settings-cas-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, r#"{"zoom":1}"#).unwrap();
+        let attempts = std::cell::Cell::new(0);
+        edit_person_file(&path, |raw| {
+            let mut settings: serde_json::Value = serde_json::from_str(raw.unwrap()).unwrap();
+            if attempts.replace(attempts.get() + 1) == 0 {
+                std::fs::write(&path, r#"{"zoom":1,"keep":"external edit"}"#).unwrap();
+            }
+            settings["zoom"] = serde_json::json!(1.5);
+            Ok(Some(settings.to_string()))
+        }).unwrap();
+        assert_eq!(attempts.get(), 2);
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved, serde_json::json!({"zoom":1.5,"keep":"external edit"}));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn zoom_writes_preserve_mod_preferences_and_clear_unset_app_fields() {
         let raw = r#"{"zoom":1,"font":"custom","telemetry":false,"worktrees":{"directory":"~/Developer/worktrees","future":true},"another_mod":{"enabled":true}}"#;
         let mut person: Person = serde_json::from_str(raw).unwrap();
         person.zoom = 1.5;
         person.font = None;
         person.telemetry = true;
-        let saved: serde_json::Value = serde_json::from_str(&person_text(&person, raw).unwrap()).unwrap();
+        let mut latest: serde_json::Value = serde_json::from_str(raw).unwrap();
+        latest["layouts"] = serde_json::json!({"example":{"compact":false,"retired":["untouched"]}});
+        let saved: serde_json::Value = serde_json::from_str(&person_text(&person, &latest.to_string()).unwrap()).unwrap();
+        assert_eq!(saved["layouts"], latest["layouts"]);
         assert_eq!(saved["zoom"], 1.5);
         assert_eq!(saved["worktrees"], serde_json::json!({"directory":"~/Developer/worktrees","future":true}));
         assert_eq!(saved["another_mod"], serde_json::json!({"enabled":true}));
@@ -1136,29 +1497,52 @@ mod tests {
         let main: Node = serde_json::from_str(include_str!("../defaults/layouts/main.json")).unwrap();
         assert!(main.look.theme.is_none() && main.look.colors.is_none() && main.look.font.is_none() && main.look.font_size.is_none() && main.look.ui_font.is_none());
         assert_eq!(Settings::compose(&Person::default(), &main.look, true).font_size, 14.0);
-        assert_eq!(main.look.terminal_padding, Some([14.0, 12.0]));
+        assert_eq!(main.look.terminal_padding, Some([6.0, 18.0]));
         let terminals: Node = serde_json::from_str(include_str!("../defaults/layouts/terminals.json")).unwrap();
         assert_eq!(Settings::compose(&person, &terminals.look, true).font_size, 15.0);
         let main_settings = Settings::compose(&person, &main.look, true);
         assert_eq!((main_settings.font_size, main_settings.theme.as_str()), (19.0, "moss"));
-        let mut win98: Node = serde_json::from_str(include_str!("../defaults/layouts/win98.json")).unwrap();
-        let win_settings = Settings::compose(&person, &win98.look, true);
-        assert_eq!(win_settings.theme, "win98");
-        assert_eq!(win_settings.font_family, "PxPlus IBM VGA 8x16");
+        let mut own: Node = serde_json::from_value(serde_json::json!({ "id": "root", "type": "column", "children": [], "theme": "paper", "font": "Geist Mono" })).unwrap();
+        let own_settings = Settings::compose(&person, &own.look, true);
+        assert_eq!(own_settings.theme, "paper");
+        assert_eq!(own_settings.font_family, "Geist Mono");
         let clicks = crate::layout_sync::State { theme: Some(ThemeChoice::One("ink".into())), ..Default::default() };
-        clicks.apply(&mut win98);
-        assert_eq!(Settings::compose(&person, &win98.look, true).theme, "ink");
+        clicks.apply(&mut own);
+        assert_eq!(Settings::compose(&person, &own.look, true).theme, "ink");
     }
 
     /// The guide agents read (written to the home folder) explains every
     /// settings.json key.
     #[test]
     fn the_guide_explains_every_setting() {
-        let all = Person { core: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, appearance: Appearance::Light, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), ..Person::default() };
+        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, appearance: Appearance::Light, updates: UpdateMode::Off, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
         let keys: Vec<String> = serde_json::to_value(&all).unwrap().as_object().unwrap().keys().cloned().collect();
         let guide = include_str!("../defaults/AGENTS.md");
         let section = guide.split("## The person").nth(1).and_then(|s| s.split("\n## ").next()).unwrap_or_default();
         let missing: Vec<&String> = keys.iter().filter(|k| !section.contains(&format!("`{k}`"))).collect();
         assert!(missing.is_empty(), "defaults/AGENTS.md (## The person) doesn't explain: {missing:?}");
+    }
+
+    #[test]
+    fn update_modes_round_trip_and_default_to_auto() {
+        let default = parse_person("{}").unwrap();
+        assert_eq!(default.updates, UpdateMode::Auto);
+        assert_eq!(serde_json::to_value(default).unwrap().get("updates"), None);
+        for (value, mode) in [("auto", UpdateMode::Auto), ("notify", UpdateMode::Notify), ("off", UpdateMode::Off)] {
+            let loaded = parse_person(&format!(r#"{{"updates":"{value}"}}"#)).unwrap();
+            assert_eq!(loaded.updates, mode);
+            let saved = serde_json::to_string(&loaded).unwrap();
+            assert_eq!(parse_person(&saved).unwrap().updates, mode);
+        }
+        assert!(parse_person(r#"{"updates":"weekly"}"#).is_err());
+    }
+
+    #[test]
+    fn invalid_appearance_keeps_connection_choices() {
+        let settings = r#"{"wsl":" Ubuntu ","core":"/opt/herdr/hc","zoom":4}"#;
+        assert!(super::parse_person(settings).unwrap_err().contains("zoom 4"));
+        let choices = super::parse_connection_choices(settings).unwrap();
+        assert_eq!(choices.wsl.as_deref(), Some("Ubuntu"));
+        assert_eq!(choices.core.as_deref(), Some("/opt/herdr/hc"));
     }
 }

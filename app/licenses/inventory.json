@@ -11,8 +11,6 @@
     "vendor/gpui-kit/LICENSE-APACHE",
     "vendor/gpui-kit/crates/base/Cargo.toml",
     "vendor/gpui-kit/crates/base/LICENSE-APACHE",
-    "vendor/gpui-kit/crates/base/examples/native/Cargo.toml",
-    "vendor/gpui-kit/crates/base/examples/wasm/Cargo.toml",
     "vendor/gpui-kit/crates/fps/Cargo.toml",
     "vendor/gpui-pre-apple/Cargo.toml",
     "vendor/gpui-pre-apple/LICENSE-APACHE",
@@ -28,7 +26,6 @@
     "vendor/gpui-pre/LICENSE-APACHE",
     "vendor/quickjs-jit-runtime/Cargo.toml",
     "vendor/quickjs-jit-runtime/LICENSE",
-    "vendor/taffy/Cargo.toml",
     "about.toml",
     "scripts/notices.ts",
     "scripts/notices.hbs",
@@ -76,9 +73,9 @@
     },
     {
       "name": "Taffy",
-      "source": "https://github.com/DioxusLabs/taffy/tree/v0.13.0",
+      "source": "https://github.com/DioxusLabs/taffy/tree/v0.15.1",
       "files": [
-        "vendor/taffy/LICENSE"
+        "licenses/Taffy-LICENSE.txt"
       ]
     },
     {
@@ -193,23 +190,8 @@
       ]
     },
     {
-      "name": "Pixelated MS Sans Serif fonts (Herdr 98)",
-      "source": "https://github.com/jdan/98.css; unchanged font conversion.",
-      "files": [
-        "defaults/mods/win98/fonts/LICENSE-MSSansSerif.txt",
-        "licenses/CC-BY-SA-3.0.txt"
-      ]
-    },
-    {
-      "name": "PxPlus IBM VGA font (Herdr 98)",
-      "source": "https://int10h.org/oldschool-pc-fonts/",
-      "files": [
-        "defaults/mods/win98/fonts/LICENSE-PxPlus.txt"
-      ]
-    },
-    {
       "name": "Herdr logo artwork",
-      "source": "Ram path adapted from https://github.com/herdrdev/herdr/blob/HEAD/assets/logo.svg (Apache-2.0). Herdr 98 artwork is drawn by defaults/mods/win98/art/generate.ts, under the app's Apache-2.0 license.",
+      "source": "Ram path adapted from https://github.com/herdrdev/herdr/blob/HEAD/assets/logo.svg (Apache-2.0).",
       "files": [
         "LICENSE"
       ]

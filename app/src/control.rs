@@ -100,6 +100,11 @@ fn serve(stream: UnixStream, tx: async_channel::Sender<Request>, key: &str) {
     let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
 }
 
+/// Whether another process serves this home, left as it is.
+pub fn is_running() -> bool {
+    UnixStream::connect(socket()).is_ok()
+}
+
 /// One Herdr per home: a second launch brings the running window to the
 /// front and quits. True when one is running (even one too busy to answer:
 /// a second window would ring every alert twice).

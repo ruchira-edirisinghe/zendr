@@ -58,7 +58,7 @@ impl Rgb {
     }
 }
 
-fn contrast(a: Rgb, b: Rgb) -> f32 {
+pub(crate) fn contrast(a: Rgb, b: Rgb) -> f32 {
     let (x, y) = (a.luminance(), b.luminance());
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
@@ -79,6 +79,100 @@ fn readable(fg: Rgb, bg: Rgb, minimum: f32) -> Rgb {
     if contrast(light, bg) >= contrast(dark, bg) { light } else { dark }
 }
 
+/// `a` and `b` mixed: 0 is all `a`, 1 all `b`.
+fn mix(a: Rgb, b: Rgb, by: f32) -> Rgb {
+    let ch = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * by).round() as u8;
+    Rgb(ch(a.0, b.0), ch(a.1, b.1), ch(a.2, b.2))
+}
+
+/// A bright color made quiet: the same hue and lightness, less of it. One that is quiet
+/// already stays as it is.
+fn calm(c: Rgb) -> Rgb {
+    const QUIET: f32 = 78.0;
+    let spread = (c.0.max(c.1).max(c.2) - c.0.min(c.1).min(c.2)) as f32;
+    if spread <= QUIET {
+        return c;
+    }
+    let grey = (0.299 * c.0 as f32 + 0.587 * c.1 as f32 + 0.114 * c.2 as f32).round() as u8;
+    mix(c, Rgb(grey, grey, grey), 1.0 - (QUIET + (spread - QUIET) * 0.25) / spread)
+}
+
+/// Part of a question an agent is asking on the screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Asked {
+    Question,
+    Answer,
+    /// The answer Enter would give.
+    Picked,
+    /// What an answer means, under it.
+    About,
+}
+
+/// A row's numbered answer ("❯ 1. Yes"): its number, and whether it's the one picked.
+fn answer(row: &[Cell]) -> Option<(u32, bool)> {
+    let mut cells = row.iter().filter(|c| !c.text.is_empty()).map(|c| c.text.as_str()).skip_while(|t| matches!(*t, " " | "│" | "┃" | "|")).peekable();
+    let picked = cells.next_if(|t| matches!(*t, "❯" | "›" | "▶" | "●" | ">")).is_some();
+    while cells.next_if_eq(&" ").is_some() {}
+    let mut n = None;
+    while let Some(d) = cells.next_if(|t| t.len() == 1 && t.as_bytes()[0].is_ascii_digit()) {
+        n = Some(n.unwrap_or(0) * 10 + (d.as_bytes()[0] - b'0') as u32);
+        if n > Some(99) {
+            return None;
+        }
+    }
+    cells.next_if(|t| matches!(*t, "." | ")"))?;
+    cells.next_if_eq(&" ")?;
+    cells.next()?;
+    Some((n?, picked))
+}
+
+/// The question on the screen, if an agent is asking one: numbered answers from 1 with one of
+/// them picked, a line under them saying which keys answer it, and the question above. All
+/// three, so a numbered list in what an agent wrote isn't taken for one.
+fn asked(rows: &[Rc<Vec<Cell>>]) -> Vec<(usize, Asked)> {
+    const APART: usize = 7;
+    let text = |y: usize| rows[y].iter().map(|c| if c.text.is_empty() { " " } else { &c.text }).collect::<String>();
+    let blank = |y: usize| rows[y].iter().all(|c| matches!(c.text.as_str(), "" | " " | "│" | "┃" | "|"));
+    let rule = |y: usize| rows[y].iter().map(|c| c.text.as_str()).find(|t| !matches!(*t, "" | " ")).is_some_and(|t| matches!(t, "─" | "━" | "╌" | "┄" | "╭" | "┌" | "╰" | "└" | "☐" | "☒" | "✔" | "←" | "▔" | "▁"));
+    let Some(first) = (0..rows.len()).rev().find(|&y| matches!(answer(&rows[y]), Some((1, _)))) else { return Vec::new() };
+    let mut answers = Vec::new();
+    for y in first..rows.len() {
+        if y - answers.last().map_or(first, |(y, _)| *y) > APART {
+            break;
+        }
+        if let Some((n, picked)) = answer(&rows[y])
+            && n as usize == answers.len() + 1
+        {
+            answers.push((y, picked));
+        }
+    }
+    let last = answers.last().map_or(first, |(y, _)| *y);
+    let keys = |y: usize| {
+        let t = text(y).to_lowercase();
+        ["esc to ", "enter to ", "to navigate", "esc cancel"].iter().any(|k| t.contains(k))
+    };
+    if answers.len() < 2 || !answers.iter().any(|(_, picked)| *picked) || !(last + 1..rows.len().min(last + 12)).any(keys) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut y = first;
+    while y > 0 && first - y < 2 && blank(y - 1) {
+        y -= 1;
+    }
+    let mut left = 6;
+    while y > 0 && left > 0 && !blank(y - 1) && !rule(y - 1) {
+        (y, left) = (y - 1, left - 1);
+        out.push((y, Asked::Question));
+    }
+    for (i, (y, picked)) in answers.iter().enumerate() {
+        out.push((*y, if *picked { Asked::Picked } else { Asked::Answer }));
+        // What follows one, up to the next; after the last, up to a gap.
+        let end = answers.get(i + 1).map_or(rows.len(), |(y, _)| *y);
+        out.extend((y + 1..end).take_while(|&y| !blank(y) && !rule(y) && !keys(y)).map(|y| (y, Asked::About)));
+    }
+    out
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Theme {
     pub fg: Rgb,
@@ -87,6 +181,29 @@ pub struct Theme {
     pub selection_bg: Rgb,
     pub palette16: [Rgb; 16],
     pub minimum_contrast: f32,
+    pub calm: bool,
+}
+
+impl Theme {
+    /// `row` with its text in the color its part of a question has: the question a quiet blue,
+    /// the answers a quiet sand, the picked one nearer white. `fg`: text in no color of its own.
+    fn asked(&self, row: &[Cell], part: Asked, fg: Rgb) -> Vec<Cell> {
+        let quiet = |c: Rgb| mix(mix(c, self.fg, 0.5), self.bg, 0.1);
+        let sand = quiet(self.palette16[3]);
+        let color = match part {
+            Asked::Question => quiet(self.palette16[4]),
+            Asked::Answer => sand,
+            Asked::Picked => mix(sand, self.fg, 0.55),
+            Asked::About => mix(sand, self.bg, 0.25),
+        };
+        let mut row = row.to_vec();
+        for c in row.iter_mut().filter(|c| c.bg.is_none() && !preserves_graphics_color(&c.text)) {
+            if part != Asked::About || c.fg == fg {
+                c.fg = color;
+            }
+        }
+        row
+    }
 }
 
 /// The terminal colors from settings.json's theme.
@@ -98,7 +215,7 @@ pub fn theme() -> Theme {
     for (i, c) in palette16.iter_mut().enumerate() {
         *c = get(&format!("ansi{i}"));
     }
-    Theme { fg: get("terminal_foreground"), bg: get("background"), cursor: get("cursor"), selection_bg: get("selection"), palette16, minimum_contrast: crate::settings::get().minimum_contrast }
+    Theme { fg: get("terminal_foreground"), bg: get("background"), cursor: get("cursor"), selection_bg: get("selection"), palette16, minimum_contrast: crate::settings::get().minimum_contrast, calm: crate::settings::get().calm_colors }
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -107,7 +224,7 @@ pub struct Cell {
     pub text: String,
     pub fg: Rgb,
     pub bg: Option<Rgb>,
-    pub selected: bool,
+    pub selection_bg: Option<Rgb>,
     pub bold: bool,
     pub italic: bool,
     pub faint: bool,
@@ -116,6 +233,12 @@ pub struct Cell {
     pub underline_color: Option<Rgb>,
     pub strike: bool,
     pub wide: bool,
+}
+
+impl Cell {
+    pub fn painted_bg(&self) -> Option<Rgb> {
+        self.selection_bg.or(self.bg)
+    }
 }
 
 /// How a cell is underlined (SGR 4, 4:1 to 4:5, 21).
@@ -154,6 +277,7 @@ pub struct Frame {
     /// own): where input methods put their candidate window.
     pub cursor_cell: Option<(u16, u16)>,
     pub bg: Rgb,
+    pub alt_screen: bool,
     /// Search highlights on the current viewport, already converted from
     /// Ghostty's short-lived grid references into cell coordinates.
     pub search_spans: Vec<SearchSpan>,
@@ -184,13 +308,23 @@ impl Default for SearchProgress {
 /// Holds what the terminal's callbacks write into; boxed so its address is stable.
 struct Shared {
     state: GhosttyRenderState,
+    captured_alt: bool,
     size: GhosttySizeReportSize,
     held_since: Option<Instant>,
     title_changed: bool,
     /// Replies the terminal writes back to the program (e.g. kitty graphics acks).
     replies: Vec<u8>,
+    core_size_reports: bool,
     clipboard_write: bool,
     clipboard: [Option<String>; 2],
+}
+
+impl Shared {
+    fn capture(&mut self, term: GhosttyTerminal) {
+        if unsafe { ghostty_render_state_update(self.state, term) } == GHOSTTY_SUCCESS {
+            self.captured_alt = active_screen_is_alt(term);
+        }
+    }
 }
 
 /// One kitty graphics image on screen, in cells of the viewport.
@@ -428,7 +562,10 @@ impl KittyVirtualRun {
 unsafe extern "C" fn on_write_pty(_t: GhosttyTerminal, userdata: *mut c_void, data: *const u8, len: usize) {
     let shared = unsafe { &mut *(userdata as *mut Shared) };
     if !data.is_null() && len > 0 {
-        shared.replies.extend_from_slice(unsafe { std::slice::from_raw_parts(data, len) });
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        if !(shared.core_size_reports && bytes.starts_with(b"\x1b[48;") && bytes.ends_with(b"t")) {
+            shared.replies.extend_from_slice(bytes);
+        }
     }
 }
 
@@ -544,11 +681,15 @@ pub struct Vt {
     /// The cursor, the kitty images and the colors as last drawn: changes to
     /// them don't mark the render state dirty.
     drawn: (CursorKey, u64, u64),
+    rendered_alt: bool,
     /// The rows read last frame by libghostty's row id, with their selection:
     /// one that isn't dirty is the same row and isn't read again.
     seen: HashMap<[u64; 2], (Rc<Vec<Cell>>, Option<(u16, u16)>)>,
     /// The width and colors they were read with: a change reads every row.
     seen_with: (u16, u64),
+    /// The rows of an agent's question as recolored last frame: from, part, to. Kept so a row
+    /// that hasn't changed is the same one (the painter goes by that).
+    recolored: Vec<(Rc<Vec<Cell>>, Asked, Rc<Vec<Cell>>)>,
     placements_cache: RefCell<Option<Vec<Placement>>>,
     /// Whether the program wants win32 key events (Ghostty doesn't track it).
     pub win32: crate::win32_keys::Win32Input,
@@ -666,11 +807,17 @@ fn ok(r: GhosttyResult, what: &str) {
     assert!(r == GHOSTTY_SUCCESS, "{what} failed: {r}");
 }
 
-unsafe extern "C" fn on_render_hold(_t: GhosttyTerminal, userdata: *mut c_void, held: bool) {
+fn active_screen_is_alt(term: GhosttyTerminal) -> bool {
+    let mut screen: GhosttyTerminalScreen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    unsafe { ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &mut screen as *mut _ as *mut c_void) };
+    screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE
+}
+
+unsafe extern "C" fn on_render_hold(term: GhosttyTerminal, userdata: *mut c_void, held: bool) {
     let shared = unsafe { &mut *(userdata as *mut Shared) };
     if held {
         // Capture the finished frame the program wants on screen before it redraws.
-        unsafe { ghostty_render_state_update(shared.state, _t) };
+        shared.capture(term);
         shared.held_since = Some(Instant::now());
     } else {
         shared.held_since = None;
@@ -725,7 +872,7 @@ impl Vt {
             ok(ghostty_mouse_event_new(std::ptr::null(), &mut mouse_event), "mouse_event_new");
 
             install_png_decoder();
-            let mut shared = Box::new(Shared { state, size: GhosttySizeReportSize { rows: rows.max(1), columns: cols.max(1), cell_width: 0, cell_height: 0 }, held_since: None, title_changed: false, replies: Vec::new(), clipboard_write: true, clipboard: [None, None] });
+            let mut shared = Box::new(Shared { state, captured_alt: false, size: GhosttySizeReportSize { rows: rows.max(1), columns: cols.max(1), cell_width: 0, cell_height: 0 }, held_since: None, title_changed: false, replies: Vec::new(), core_size_reports: false, clipboard_write: true, clipboard: [None, None] });
             let ud = &mut *shared as *mut Shared as *const c_void;
             ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_USERDATA, ud);
             let hold: GhosttyTerminalRenderHoldFn = Some(on_render_hold);
@@ -744,7 +891,7 @@ impl Vt {
             let images: u64 = 128 << 20;
             ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images as *const _ as *const c_void);
 
-            ghostty_render_state_update(state, term);
+            shared.capture(term);
             let mut colors = GhosttyRenderStateColors { size: std::mem::size_of::<GhosttyRenderStateColors>(), ..Default::default() };
             ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &mut colors as *mut _ as *mut c_void);
 
@@ -786,8 +933,10 @@ impl Vt {
                 drag,
                 release,
                 drawn: Default::default(),
+                rendered_alt: false,
                 seen: HashMap::new(),
                 seen_with: (0, 0),
+                recolored: Vec::new(),
                 placements_cache: RefCell::new(None),
                 win32: Default::default(),
             };
@@ -803,6 +952,7 @@ impl Vt {
             self.apply_theme();
             // Rows carry the theme's own colors too (the selection's).
             self.seen.clear();
+            self.recolored.clear();
         }
     }
 
@@ -822,6 +972,10 @@ impl Vt {
         }
     }
 
+
+    pub fn set_core_size_reports(&mut self, on: bool) {
+        self.shared.core_size_reports = on;
+    }
 
     /// What the terminal wants to say back to the program since the last call.
     pub fn take_replies(&mut self) -> Vec<u8> {
@@ -1297,6 +1451,39 @@ impl Vt {
         (unsafe { ghostty_terminal_grid_ref(self.term, p, &mut r) } == GHOSTTY_SUCCESS).then_some(r)
     }
 
+    /// The text and width of the cells of viewport row `row`, as the screen holds
+    /// them now (not as last painted): enough to find where right-to-left text
+    /// shows. A wide character's tail cell is empty.
+    pub fn viewport_row(&self, row: u16) -> Option<Vec<Cell>> {
+        if row >= self.rows {
+            return None;
+        }
+        let mut r = self.grid_ref(GHOSTTY_POINT_TAG_VIEWPORT, 0, row as u32)?;
+        let mut cells = Vec::with_capacity(self.cols as usize);
+        for x in 0..self.cols {
+            r.x = x;
+            let mut cell = Cell::default();
+            unsafe {
+                let mut raw: GhosttyCell = Default::default();
+                ghostty_grid_ref_cell(&r, &mut raw);
+                let mut wide: GhosttyCellWide = GHOSTTY_CELL_WIDE_NARROW;
+                ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &mut wide as *mut _ as *mut c_void);
+                cell.wide = wide == GHOSTTY_CELL_WIDE_WIDE;
+                if wide != GHOSTTY_CELL_WIDE_SPACER_TAIL && wide != GHOSTTY_CELL_WIDE_SPACER_HEAD {
+                    let text = cell_grapheme(&r);
+                    if !text.is_empty() && !text.starts_with('\u{10eeee}') {
+                        let mut style = GhosttyStyle { size: std::mem::size_of::<GhosttyStyle>(), ..Default::default() };
+                        if ghostty_grid_ref_style(&r, &mut style) == GHOSTTY_SUCCESS && !style.invisible {
+                            cell.text = text;
+                        }
+                    }
+                }
+            }
+            cells.push(cell);
+        }
+        Some(cells)
+    }
+
     /// The link at a viewport cell: a link the program marked (OSC 8), or a
     /// URL or path in the text. Follows lines the terminal wrapped, also into
     /// rows scrolled out of view. Then tries the lines around joined, their
@@ -1510,6 +1697,13 @@ impl Vt {
         std::mem::take(&mut self.shared.clipboard)
     }
 
+    pub fn set_cell_size(&mut self, cell_w: u32, cell_h: u32) {
+        // Ghostty updates pixel geometry through resize even when the grid is unchanged.
+        let core_reports = std::mem::replace(&mut self.shared.core_size_reports, true);
+        self.resize(self.cols, self.rows, cell_w, cell_h);
+        self.shared.core_size_reports = core_reports;
+    }
+
     pub fn resize(&mut self, cols: u16, rows: u16, cell_w: u32, cell_h: u32) {
         if cols == 0 || rows == 0 {
             return;
@@ -1557,10 +1751,16 @@ impl Vt {
         self.get_bool(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING)
     }
 
+    pub(crate) fn rendered_alt_screen(&self) -> bool {
+        self.rendered_alt
+    }
+
+    pub(crate) fn might_render_alt(&self) -> bool {
+        self.rendered_alt || self.shared.captured_alt || self.alt_screen()
+    }
+
     pub fn alt_screen(&self) -> bool {
-        let mut screen: GhosttyTerminalScreen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
-        unsafe { ghostty_terminal_get(self.term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &mut screen as *mut _ as *mut c_void) };
-        screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE
+        active_screen_is_alt(self.term)
     }
 
     pub fn scroll_viewport(&mut self, delta: isize) {
@@ -1760,6 +1960,11 @@ impl Vt {
         self.feed_search();
     }
 
+    /// Whether the program asked to be told where a paste starts and ends.
+    pub fn brackets_paste(&self) -> bool {
+        self.mode(BRACKETED_PASTE)
+    }
+
     /// Wraps pasted text the way the program asked (bracketed paste or not).
     pub fn paste_bytes(&self, text: &str) -> Vec<u8> {
         if self.mode(BRACKETED_PASTE) {
@@ -1778,7 +1983,7 @@ impl Vt {
         }
         unsafe {
             let state = self.shared.state;
-            ghostty_render_state_update(state, self.term);
+            self.shared.capture(self.term);
             let mut dirty: GhosttyRenderStateDirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
             ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_DIRTY, &mut dirty as *mut _ as *mut c_void);
             dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE || self.drawable() != self.drawn
@@ -1817,7 +2022,7 @@ impl Vt {
     pub fn frame(&mut self) -> Frame {
         unsafe {
             if let Some(since) = self.shared.held_since
-                && since.elapsed() > MAX_HOLD
+                && since.elapsed() >= MAX_HOLD
             {
                 let cfg = GhosttyTerminalModeConfig { mode: SYNC_OUTPUT, value: false };
                 ghostty_terminal_set(self.term, GHOSTTY_TERMINAL_OPT_MODE, &cfg as *const _ as *const c_void);
@@ -1825,7 +2030,7 @@ impl Vt {
             }
             let state = self.shared.state;
             if self.shared.held_since.is_none() {
-                ghostty_render_state_update(state, self.term);
+                self.shared.capture(self.term);
             }
 
             let mut colors = GhosttyRenderStateColors { size: std::mem::size_of::<GhosttyRenderStateColors>(), ..Default::default() };
@@ -1875,6 +2080,16 @@ impl Vt {
                 rows.push(row);
             }
             (self.seen, self.seen_with) = (seen, with);
+            if self.theme.calm {
+                let before = std::mem::take(&mut self.recolored);
+                for (y, part) in asked(&rows) {
+                    let row = match before.iter().find(|(from, p, _)| Rc::ptr_eq(from, &rows[y]) && *p == part) {
+                        Some((_, _, to)) => to.clone(),
+                        None => Rc::new(self.theme.asked(&rows[y], part, fg_default)),
+                    };
+                    self.recolored.push((std::mem::replace(&mut rows[y], row.clone()), part, row));
+                }
+            }
 
             let mut cur = GhosttyRenderStateCursor { size: std::mem::size_of::<GhosttyRenderStateCursor>(), ..Default::default() };
             ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &mut cur as *mut _ as *mut c_void);
@@ -1891,9 +2106,10 @@ impl Vt {
             });
 
             self.drawn = self.drawable();
+            self.rendered_alt = self.shared.captured_alt;
             ghostty_render_state_clean(state);
             let cursor_cell = cur.viewport_has_value.then_some((cur.viewport_x, cur.viewport_y));
-            Frame { rows, all, cursor, cursor_cell, bg: bg_default, search_spans: self.search_spans.clone() }
+            Frame { rows, all, cursor, cursor_cell, bg: bg_default, alt_screen: self.shared.captured_alt, search_spans: self.search_spans.clone() }
         }
     }
 
@@ -1927,9 +2143,7 @@ impl Vt {
                 bg = Some(fg);
                 fg = new_fg;
             }
-            if selected {
-                bg = Some(self.theme.selection_bg);
-            }
+            let selection_bg = selected.then_some(self.theme.selection_bg);
             let mut text = String::new();
             if wide != GHOSTTY_CELL_WIDE_SPACER_TAIL && wide != GHOSTTY_CELL_WIDE_SPACER_HEAD && !style.invisible {
                 let mut len: u32 = 0;
@@ -1947,9 +2161,14 @@ impl Vt {
                 style.strikethrough = false;
             }
 
+            // Inverse text keeps its colors: there they are a bar, read as one.
+            if self.theme.calm && !style.inverse && !preserves_graphics_color(&text) {
+                fg = calm(fg);
+            }
+
             // Contrast adjustment is opt-in; graphics always keep their colors.
             if self.theme.minimum_contrast > 1.0 && !preserves_graphics_color(&text) {
-                fg = readable(fg, bg.unwrap_or(self.theme.bg), self.theme.minimum_contrast);
+                fg = readable(fg, selection_bg.or(bg).unwrap_or(self.theme.bg), self.theme.minimum_contrast);
             }
 
             let underline = match style.underline as GhosttySgrUnderline {
@@ -1972,7 +2191,7 @@ impl Vt {
                 text,
                 fg,
                 bg,
-                selected,
+                selection_bg,
                 bold: style.bold,
                 italic: style.italic,
                 faint: style.faint,
@@ -2156,6 +2375,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn viewport_row_matches_rendered_graphemes() {
+        let mut vt = Vt::new(12, 2);
+        let long = format!("ב{}", "\u{301}".repeat(18));
+        vt.write(format!("A\x1b[8mא\x1b[0m{long}界").as_bytes());
+        let frame = vt.frame();
+        let viewport = vt.viewport_row(0).unwrap();
+
+        assert_eq!(frame.rows[0][2].text, long);
+        let columns = |row: &[Cell]| row.iter().map(|c| (c.text.clone(), c.wide)).collect::<Vec<_>>();
+        assert_eq!(columns(&frame.rows[0]), columns(&viewport));
+    }
+
+    #[test]
     fn terminal_rows_read_history_graphemes_and_wrap_without_spacer_cells() {
         let mut vt = Vt::new(5, 2);
         vt.write("a\u{301}xyz界!\r\nlast".as_bytes());
@@ -2303,9 +2535,9 @@ mod tests {
         vt.adjust_selection("right").unwrap();
         assert_eq!(vt.selection_text().as_deref(), Some("se"));
         let frame = vt.frame();
-        assert_eq!(frame.rows[1][0].bg, Some(theme().selection_bg));
-        assert_eq!(frame.rows[1][1].bg, Some(theme().selection_bg));
-        assert_ne!(frame.rows[1][2].bg, Some(theme().selection_bg));
+        assert_eq!(frame.rows[1][0].painted_bg(), Some(theme().selection_bg));
+        assert_eq!(frame.rows[1][1].painted_bg(), Some(theme().selection_bg));
+        assert_ne!(frame.rows[1][2].painted_bg(), Some(theme().selection_bg));
         let selected = vt.selection_positions();
         assert!(vt.select_at(Some(CellPosition { row: 100, col: 0 }), None, "cell").is_err());
         assert!(vt.select_at(at, None, "invalid").is_err());
@@ -2448,6 +2680,43 @@ mod tests {
     }
 
     #[test]
+    fn synchronized_output_captures_alternate_screen_after_entering() {
+        let mut vt = Vt::new(20, 3);
+        assert!(!vt.frame().alt_screen);
+
+        vt.write(b"\x1b[?1049h\x1b[41m\x1b[2J\x1b[?2026h");
+        let frame = vt.frame();
+        assert!(frame.alt_screen);
+        assert_eq!(frame.rows[0][0].bg, Some(theme().palette16[1]));
+        assert!(vt.render_hold_deadline().is_some());
+
+        vt.write(b"\x1b[?1049l");
+        assert!(!vt.alt_screen());
+        assert!(vt.frame().alt_screen);
+        vt.write(b"\x1b[?2026l");
+        assert!(!vt.frame().alt_screen);
+    }
+
+    #[test]
+    fn synchronized_output_captures_primary_screen_after_leaving() {
+        let mut vt = Vt::new(20, 3);
+        vt.write(b"shell\x1b[?1049h");
+        assert!(vt.frame().alt_screen);
+
+        vt.write(b"\x1b[?1049l\x1b[?2026h");
+        let frame = vt.frame();
+        assert!(!frame.alt_screen);
+        assert_eq!(frame.rows[0][0].text, "s");
+        assert!(vt.render_hold_deadline().is_some());
+
+        vt.write(b"\x1b[?1049h");
+        assert!(vt.alt_screen());
+        assert!(!vt.frame().alt_screen);
+        vt.write(b"\x1b[?2026l");
+        assert!(vt.frame().alt_screen);
+    }
+
+    #[test]
     fn styled_text_reaches_the_frame() {
         let mut vt = Vt::new(20, 3);
         vt.write(b"hi \x1b[1;31mred\x1b[0m\r\n\xe4\xb8\xad!");
@@ -2456,7 +2725,7 @@ mod tests {
         let first: String = f.rows[0].iter().map(|c| c.text.as_str()).collect();
         assert!(first.starts_with("hi red"), "{first:?}");
         assert!(f.rows[0][3].bold);
-        assert_eq!(f.rows[0][3].fg, theme().palette16[1]);
+        assert_eq!(f.rows[0][3].fg, calm(theme().palette16[1]));
         assert!(f.rows[1][0].wide);
         assert_eq!(f.rows[1][0].text, "中");
         assert_eq!(f.rows[1][1].text, "");
@@ -2508,9 +2777,61 @@ mod tests {
     }
 
     #[test]
-    fn program_colors_are_unchanged_by_default_and_contrast_reloads_live() {
+    fn calm_colors_quiet_bright_text_and_leave_the_rest() {
+        let spread = |c: Rgb| c.0.max(c.1).max(c.2) - c.0.min(c.1).min(c.2);
+        for bright in [Rgb(255, 193, 7), Rgb(255, 107, 128), Rgb(78, 186, 101)] {
+            let quiet = calm(bright);
+            assert!(spread(quiet) < spread(bright), "{bright:?} {quiet:?}");
+            assert!((quiet.luminance() - bright.luminance()).abs() < 0.1, "as light as before: {bright:?} {quiet:?}");
+        }
+        assert_eq!(calm(Rgb(177, 185, 249)), calm(calm(Rgb(177, 185, 249))));
+        assert_eq!(calm(Rgb(153, 153, 153)), Rgb(153, 153, 153));
+    }
+
+    #[test]
+    fn an_agents_question_and_answers_get_colors_of_their_own() {
+        let screen = b"1. a list it wrote\r\n2. not a question\r\n\r\n\x1b[1m Which one should we use?\x1b[0m\r\n\r\n\x1b[38;2;177;185;249m\xe2\x9d\xaf 1. Keep it\x1b[0m\r\n     what it means\r\n  2. Change it\r\n\r\nEnter to select \xc2\xb7 Esc to cancel";
+        let mut vt = Vt::new(50, 12);
+        vt.set_theme(Theme { calm: true, ..theme() });
+        vt.write(screen);
+        let frame = vt.frame();
+        let fg = |y: usize, x: usize| frame.rows[y][x].fg;
+        let plain = fg(0, 3);
+        let (question, picked, about, other) = (fg(3, 1), fg(5, 5), fg(6, 5), fg(7, 5));
+        for (i, a) in [plain, question, picked, about, other].iter().enumerate() {
+            for b in [plain, question, picked, about, other].iter().skip(i + 1) {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(fg(9, 0), plain, "the line of keys is as it was");
+        // The same screen gives the same rows, so nothing is painted again.
+        let again = vt.frame();
+        assert!(frame.rows.iter().zip(&again.rows).all(|(a, b)| Rc::ptr_eq(a, b)));
+        // Answered: the rows are plain again.
+        vt.write(b"\x1b[10;1H\x1b[K");
+        assert_eq!(vt.frame().rows[7][5].fg, plain);
+        // Turned off: the program's own colors.
+        vt.set_theme(Theme { calm: false, ..theme() });
+        vt.write(b"\x1b[H\x1b[2J");
+        vt.write(screen);
+        assert_eq!(vt.frame().rows[5][5].fg, Rgb(177, 185, 249));
+        assert_eq!(vt.frame().rows[3][1].fg, plain);
+    }
+
+    #[test]
+    fn numbered_lists_are_not_questions() {
+        for text in ["Steps:\r\n1. One\r\n2. Two\r\n\r\nPress Esc to stop", "\u{276f} 1. one\r\n2. two\r\n\r\nWorking"] {
+            let mut vt = Vt::new(40, 10);
+            vt.write(text.as_bytes());
+            assert_eq!(asked(&vt.frame().rows), []);
+        }
+    }
+
+    #[test]
+    fn program_colors_are_unchanged_when_calm_is_off_and_contrast_reloads_live() {
         let mut vt = Vt::new(8, 4);
-        let original = theme();
+        let original = Theme { calm: false, ..theme() };
+        vt.set_theme(original.clone());
         assert_eq!(original.minimum_contrast, 1.0);
         vt.write(b"\x1b[38;2;215;153;33;48;2;104;157;106m XX  \x1b[0m\r\n\x1b[38;5;178;48;5;72m XX  \x1b[0m\r\n\x1b[33;46m XX  \x1b[0m");
         let expected = [Rgb(215, 153, 33), Rgb(215, 175, 0), original.palette16[3]];
@@ -2578,7 +2899,7 @@ mod tests {
     fn a_selection_shown_while_dragging_matches_the_rows_it_covers() {
         let mut vt = Vt::new(20, 6);
         vt.write(b"aaaa\r\nbbbb\r\ncccc\r\ndddd\r\neeee\r\n");
-        let highlighted = |f: &Frame| f.rows.iter().map(|r| r.iter().any(|c| c.bg == Some(theme().selection_bg))).collect::<Vec<_>>();
+        let highlighted = |f: &Frame| f.rows.iter().map(|r| r.iter().any(|c| c.painted_bg() == Some(theme().selection_bg))).collect::<Vec<_>>();
         vt.frame();
         vt.select(Select::Press, 0, 0, 1.0, 5.0, 10.0, 20.0);
         for row in 1..5 {
@@ -2813,6 +3134,23 @@ mod tests {
         let p = vt.placements();
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(p[0].pixel_geometry(4.0, 4.0, 1.0), [11.0, 7.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn changing_cell_size_refreshes_kitty_geometry_on_the_same_grid() {
+        let mut vt = Vt::new(20, 5);
+        vt.resize(20, 5, 8, 16);
+        vt.write(b"\x1b[?2048h\x1b[2;3H\x1b_Ga=T,f=32,s=1,v=1,i=7,c=1,r=1,X=7,Y=5,C=1,q=2;/wAA/w==\x1b\\");
+        assert_eq!(vt.take_replies(), b"\x1b[48;5;20;80;160t");
+        let before = vt.placements();
+        assert_eq!(before[0].pixel_geometry(8.0, 16.0, 1.0), [23.0, 21.0, 1.0, 11.0]);
+
+        vt.set_cell_size(4, 4);
+
+        assert_eq!((vt.cols, vt.rows), (20, 5));
+        assert_eq!((vt.shared.size.cell_width, vt.shared.size.cell_height), (4, 4));
+        assert_eq!(vt.placements()[0].pixel_geometry(4.0, 4.0, 1.0), [11.0, 7.0, 1.0, 1.0]);
+        assert!(vt.take_replies().is_empty());
     }
 
     fn virtual_image(vt: &mut Vt, id: u32, placement: u32) {

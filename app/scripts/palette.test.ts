@@ -25,7 +25,7 @@ const icons: string[] = [];
 let dark = true;
 const home = "/home/app";
 let disk: Record<string, string> = {};
-const shipped = [["graphite", false], ["ink", false], ["moss", false], ["paper", true], ["atom-one-dark", false], ["mine-light", true], ["win98", true]];
+const shipped = [["graphite", false], ["ink", false], ["moss", false], ["paper", true], ["atom-one-dark", false], ["mine-light", true], ["desk", true]];
 const values = {
   View: class {}, div: element, svg: (path: string) => { icons.push(path); return element(); }, v_flex: element, h_flex: element, Input: { new: element }, theme: () => ({}), keys: () => [], win: () => ({ platform }),
   commands: () => [
@@ -35,7 +35,7 @@ const values = {
     { name: "tab.rename", args: [{ name: "id", required: false }, { name: "name", required: true }], about: "Rename a tab." },
     { name: "layout.resize", args: [{ name: "id", required: true }, { name: "px", required: false }], about: "Resize." },
     { name: "tab.new", args: [{ name: "name", required: false }], about: "New tab." },
-  ], layouts: () => ["main", "win98"], shared: () => "main",
+  ], layouts: () => ["main", "desk"], shared: () => "main",
   themes: () => shipped.map(([name, light]) => ({ name, light })), settings: () => ({ dark }),
   appHome: () => home,
   readdir: async (path: string) => {
@@ -55,7 +55,7 @@ const body = source
   .replace(/^import .*;\n/gm, "")
   .replace("export default class Palette", "class Palette")
   .replace("export async function modPalettes", "async function modPalettes");
-const { Palette, modPalettes, keyOf } = new Function(...Object.keys(values), `${body}\nreturn { Palette, modPalettes, keyOf };`)(...Object.values(values));
+const { Palette, modPalettes, keyOf, formatShortcut } = new Function(...Object.keys(values), `${body}\nreturn { Palette, modPalettes, keyOf, formatShortcut };`)(...Object.values(values));
 function find(root: Element, id: string): Element | undefined {
   if (root?.calls?.id?.[0] === id) return root;
   for (const child of root?.nodes ?? []) {
@@ -63,6 +63,31 @@ function find(root: Element, id: string): Element | undefined {
     if (found) return found;
   }
 }
+
+test("shortcut labels follow the key grammar on both platforms", () => {
+  for (const [keys, linux, mac] of [
+    ["ctrl-shift-t", "Ctrl ⇧ T", "⌃⇧T"],
+    ["sHiFt-cTrL->", "Ctrl ⇧ >", "⌃⇧>"],
+    ["ctrl->", "Ctrl >", "⌃>"],
+    ["ctrl-a->ä", "Ctrl A", "⌃A"],
+    ["ctrl--", "Ctrl -", "⌃-"],
+    ["-", "-", "-"],
+    ["f2", "F2", "F2"],
+    ["ctrl-shift", "Ctrl ⇧", "⌃⇧"],
+    ["shift-ctrl", "Ctrl ⇧", "⌃⇧"],
+    ["cmd-alt-shift-ctrl-fn", "Ctrl Alt Super Fn ⇧", "⌃⌥⌘Fn⇧"],
+    ["secondary-T f2 ctrl--", "Ctrl ⇧ T, F2, Ctrl -", "⇧⌘T, F2, ⌃-"],
+    ["ctrl-a", "Ctrl A", "⌃A"],
+    ["ctrl a", "Ctrl, A", "⌃, A"],
+    ["shift-a", "⇧ A", "⇧A"],
+    ["shift a", "⇧, A", "⇧, A"],
+    ["shift-pageup win-]", "⇧ Page Up, Super ]", "⇧Page Up, ⌘]"],
+    ["   ", "", ""],
+  ]) {
+    expect(formatShortcut(keys, false)).toBe(linux);
+    expect(formatShortcut(keys, true)).toBe(mac);
+  }
+});
 
 test("palette follows small pixel movements and converted wheel deltas", () => {
   for (const delta of [-1, -3.9, -4, -48]) {
@@ -112,7 +137,7 @@ test("palette offers only the themes that can show in the current appearance", (
   dark = true;
   expect(offered()).toEqual(["graphite", "ink", "moss", "atom-one-dark"]);
   dark = false;
-  // win98 is the Herdr 98 layout's own theme, so it isn't offered here.
+  // desk is a layout's own theme, so it isn't offered here.
   expect(offered()).toEqual(["paper", "mine-light"]);
 });
 

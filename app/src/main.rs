@@ -17,12 +17,16 @@ mod mirror;
 mod mirror_sync;
 mod place;
 mod persist;
+mod phone;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_check;
 mod addon_grants;
+mod anywhere;
+mod autostart;
+mod awake;
 mod mods;
 mod mod_files;
 mod process_cwd;
@@ -30,27 +34,33 @@ mod programs;
 mod remote;
 mod remote_shell;
 mod suggest;
+mod summon;
+mod system_notify;
 mod settings;
 mod setup;
 mod sound;
 mod spawn;
+mod splash;
 mod sprites;
 mod telemetry;
 mod feedback;
 mod terminal;
+mod tray;
 mod update;
 mod update_notes;
 mod vt;
 mod win32_keys;
 mod window;
+mod wsl;
 
 use gpui::*;
 
 const HELP: &str = "\
-herdr-app: the Herdr desktop app. With no arguments it opens the window.
+herdr-app: the Zendr desktop app. With no arguments it opens the window.
 
 Usage:
   herdr-app                        open the window
+  herdr-app --background           start in the tray, without the window
   herdr-app ls                     spaces, their tabs and terminals, in the open window
   herdr-app do <command> [args]    run a command: --name api --argv '[\"pi\"]', or one JSON object
   herdr-app feedback <text>        draft feedback for the person to review and send
@@ -93,6 +103,18 @@ fn link_check_path(args: &[String]) -> Option<&std::path::Path> {
     (!path.starts_with('-') && paths.next().is_none()).then(|| std::path::Path::new(path))
 }
 
+fn prepare_wsl_check() -> Result<(), String> {
+    if !cfg!(windows) || !settings::path().try_exists().map_err(|e| e.to_string())? { return Ok(()); }
+    let Ok(choices) = settings::load_connection_choices() else { return Ok(()) };
+    wsl::init(choices.wsl);
+    if let Some(distro) = wsl::active() {
+        // A check runs real mod operations. Never fall back to an unvalidated `hc`.
+        let bin = core_bin::find(choices.core.as_deref())?.ok_or_else(|| format!("No guest herdr-core found in WSL ({distro}); install it in Setup before checking mods."))?;
+        core_bin::use_core(bin);
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     #[cfg(target_os = "macos")]
@@ -103,6 +125,10 @@ fn main() {
     }
     // `herdr-app check <mod>` / `herdr-app types <mod>`: gpui-shell's own checker, with Herdr's module installed.
     if matches!(args.get(1).map(String::as_str), Some("check" | "types")) {
+        if args[1] == "check" && let Err(error) = prepare_wsl_check() {
+            eprintln!("herdr-app check: {error}");
+            std::process::exit(1);
+        }
         mods::install_check_policy();
         if args[1] == "check" && let Some(path) = link_check_path(&args[2..]) {
             let dir = if path.is_file() { path.parent().unwrap_or(path) } else { path };
@@ -129,6 +155,9 @@ fn main() {
         // Already open on this home: that window comes to the front.
         None if control::raise_running() => return,
         None => {}
+        // Started with the computer: one that's open already stays as it is.
+        Some(autostart::BACKGROUND) if control::is_running() => return,
+        Some(autostart::BACKGROUND) => {}
         Some("-h" | "--help" | "help") => return print!("{HELP}"),
         Some("--skill") => return print!("{}", include_str!("SKILL.md")),
         Some("-V" | "--version" | "version") => return println!("herdr-app {}", env!("CARGO_PKG_VERSION")),
@@ -149,35 +178,40 @@ fn main() {
         .init();
 
     update::leave_install_folder();
+    // A first start sizes the app to the screen and the system's text size.
+    let fresh = !settings::path().exists();
+    let person = settings::load_person();
+    update::set_mode(settings::updates_setting(&person).unwrap_or_default());
     if update::apply_on_startup() {
         return;
     }
 
     telemetry::clock();
-    // A first start sizes the app to the screen and the system's text size.
-    let fresh = !settings::path().exists();
     // The core people installed; without one, the setup screen says where to get it.
-    let person = settings::load_person();
-    let configured = person.as_ref().ok().and_then(|p| p.core.clone());
-    let core: Result<std::sync::Arc<hc::Core>, setup::Need> = match core_bin::find(configured.as_deref()) {
-        None => Err(setup::Need::Install),
-        Some(bin) => {
+    let choices = settings::load_connection_choices().unwrap_or_default();
+    wsl::init(choices.wsl);
+    let core: Result<splash::Connect, setup::Need> = match core_bin::find(choices.core.as_deref()) {
+        Err(error) => Err(setup::Need::Connect(error)),
+        Ok(None) => Err(setup::Need::Install),
+        Ok(Some(bin)) => {
             core_bin::use_core(bin);
-            match hc::Core::connect() {
+            // Behind the splash: a core that isn't running yet takes a moment to start.
+            Ok(Box::new(|| match hc::Core::connect() {
                 // One that can't serve this app gets the screen that fixes it.
-                Ok(core) => hc::check(&core.hello).map(|()| core).map_err(setup::Need::Fix),
+                Ok(core) => {
+                    hc::check(&core.hello).map_err(setup::Need::Fix)?;
+                    update::after_update(core.clone());
+                    Ok(core)
+                }
                 Err(e) => {
                     eprintln!("herdr-app: {e:#}");
                     Err(setup::Need::connection(e))
                 }
-            }
+            }))
         }
     };
     #[cfg(target_os = "macos")]
     core_bin::install_cli_link();
-    if let Ok(core) = &core {
-        update::after_update(core.clone());
-    }
     update::start();
     telemetry::start(settings::telemetry_setting(&person));
     bench::start();
@@ -198,20 +232,27 @@ fn main() {
             mods::init(cx);
             // Not restarted for it: the update goes in when the app quits.
             cx.on_app_quit(|cx| {
+                if let Some(active) = wsl::active()
+                    && settings::load_connection_choices().is_ok_and(|choices| choices.wsl.as_deref() != Some(active))
+                {
+                    wsl::keep_awake(false);
+                }
                 let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
                 // Where the window was, for the next start (a quit never asks the window).
                 for w in cx.windows() {
-                    if let Some(w) = w.downcast::<window::AppWindow>() {
-                        let _ = w.update(cx, |this, window, cx| {
+                    // By its root now: the window opened on the splash.
+                    let _ = w.update(cx, |root, window, cx| {
+                        let Ok(app) = root.downcast::<window::AppWindow>() else { return };
+                        app.update(cx, |this, cx| {
                             this.drain_documents(window, cx);
                             this.close_mods_now(deadline, window, cx);
                             place::save(window, cx);
                         });
-                    }
+                    });
                 }
                 mods::finish_shared();
                 telemetry::quit();
-                let _ = update::apply();
+                let _ = update::apply(update::Apply::Automatic);
                 async {}
             })
             .detach();
@@ -237,9 +278,11 @@ fn main() {
         });
 }
 
-/// The main window, on a connected core.
-pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiver<mods::Request>, cx: &mut App) {
+/// The main window: a splash until its core is reached, then the app.
+pub fn open_main(connect: splash::Connect, requests: async_channel::Receiver<mods::Request>, cx: &mut App) {
             let (window_bounds, display_id) = place::initial(cx);
+            // Only where the tray brings it back.
+            let hidden = cfg!(any(windows, target_os = "macos")) && std::env::args().nth(1).as_deref() == Some(autostart::BACKGROUND) && settings::load_person().is_ok_and(|p| p.tray);
             let options = WindowOptions {
                 window_bounds: Some(window_bounds),
                 display_id,
@@ -257,10 +300,14 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
                 // it to 20x20; turning it on later (a "system" layout) is fine.
                 window_decorations: Some(WindowDecorations::Client),
                 // Herdr Dev and other side-by-side builds get their own dock icon.
+                show: !hidden,
+                focus: !hidden,
                 app_id: Some(std::env::var("HERDR_APP_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "herdr-app".into())),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| cx.new(|cx| window::AppWindow::new(core, requests, window, cx)))
+            cx.open_window(options, |window, cx| cx.new(|cx| splash::Boot::new(connect, requests, window, cx)))
                 .expect("cannot open the Zendr window");
-            cx.activate(true);
+            if !hidden {
+                cx.activate(true);
+            }
 }

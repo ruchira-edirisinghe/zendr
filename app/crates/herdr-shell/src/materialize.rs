@@ -676,6 +676,13 @@ enum MotionPolicy {
         damping: f32,
         epsilon: f32,
     },
+    /// HERDR: once, when the element first shows: from `from` to its own value.
+    Enter {
+        from: f32,
+        duration: Duration,
+        delay: Duration,
+        easing: String,
+    },
 }
 
 /// Materializes a snapshot's root and every descendant.
@@ -899,8 +906,23 @@ fn materialize_node(
             cx,
         ),
         component => materialize_component(
-            runtime, snapshot, arena, node, id, component, inherited, refinement, behavior, states,
-            children, slots, slot_specs, window, cx,
+            runtime,
+            snapshot,
+            arena,
+            node,
+            id,
+            component,
+            inherited,
+            Box::new(MaterializeParts {
+                refinement,
+                behavior,
+                states,
+                children,
+                slots,
+                slot_specs,
+            }),
+            window,
+            cx,
         ),
     }
 }
@@ -1038,7 +1060,25 @@ fn materialize_registered_component(
     }
 }
 
+struct MaterializeParts {
+    refinement: StyleRefinement,
+    behavior: Behavior,
+    states: StateStyles,
+    children: Children,
+    slots: Slots,
+    slot_specs: SlotSpecs,
+}
+
+/// Dispatches a built-in component through small `#[inline(never)]` helpers
+/// taking `Box<MaterializeParts>`.
+///
+/// Components that take typed children (`Resizable`, `AccordionItem`, `Avatar`,
+/// `NumberInput`, etc.) recurse back into `materialize_node`, so keeping this
+/// match out of one monolithic frame prevents unoptimized (`opt-level=0`)
+/// builds from allocating every arm's locals simultaneously and overflowing
+/// Rust's 2 MiB default test-thread stack.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn materialize_component(
     runtime: &Rc<ShellRuntime>,
     snapshot: Option<&RenderSnapshot>,
@@ -1047,12 +1087,7 @@ fn materialize_component(
     id: SpecId,
     component: Component,
     inherited: gpui::Hsla,
-    refinement: StyleRefinement,
-    behavior: Behavior,
-    states: StateStyles,
-    children: Children,
-    slots: Slots,
-    slot_specs: SlotSpecs,
+    parts: Box<MaterializeParts>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -1061,299 +1096,461 @@ fn materialize_component(
             unreachable!("registered components dispatch before the built-in component match")
         }
         Component::ChildView(child) => child.view().clone().into_any_element(),
-        Component::Div => flex_element(
-            runtime,
-            div(),
-            id,
-            refinement,
-            behavior,
-            states,
-            children,
-            window,
-            cx,
+        Component::Div | Component::HFlex | Component::VFlex => {
+            materialize_flex_component(runtime, id, component, parts, window, cx)
+        }
+        Component::Module(spec) => materialize_module_component(spec, parts, window, cx),
+        Component::TextView(spec) => materialize_text_view(runtime, spec, parts, cx),
+        Component::Text(value) => materialize_text_run(value, parts),
+        Component::Button(id) => materialize_button(runtime, id, parts, window),
+        Component::Link(id) => materialize_link(runtime, id, parts),
+        Component::Checkbox(id) => materialize_checkbox(runtime, id, parts),
+        Component::Switch(id) => materialize_switch(runtime, id, parts),
+        Component::Tabs(_)
+        | Component::Tab(_)
+        | Component::Progress(_)
+        | Component::ProgressTrack
+        | Component::ProgressIndicator
+        | Component::FpsMonitor
+        | Component::Radio(_)
+        | Component::Toggle(_)
+        | Component::RadioGroup(_)
+        | Component::ToggleGroup(_)
+        | Component::Pagination(_)
+        | Component::Scrollbar(_) => {
+            materialize_control_component(runtime, component, parts, window, cx)
+        }
+        Component::Table(_)
+        | Component::TableHeader(_)
+        | Component::TableBody(_)
+        | Component::TableRow(..)
+        | Component::TableHead(..)
+        | Component::TableCell(..)
+        | Component::TableCaption(_) => materialize_table_component(runtime, component, parts),
+        Component::Resizable(..) | Component::ResizablePanel => {
+            materialize_resizable_component(runtime, snapshot, arena, node, component, inherited, parts, window, cx)
+        }
+        Component::Slider(_)
+        | Component::SliderTrack(_)
+        | Component::SliderIndicator(_)
+        | Component::SliderThumb(_) => materialize_slider_component(runtime, component, parts, cx),
+        Component::Collapsible
+        | Component::Popover(_)
+        | Component::HoverCard(_)
+        | Component::Popup(_)
+        | Component::Select(_)
+        | Component::Combobox(_)
+        | Component::DatePicker(..) => materialize_overlay_component(runtime, component, parts),
+        Component::Svg(_) | Component::Image(_) | Component::Path { .. } => {
+            materialize_media_component(node, id, component, inherited, parts, window, cx)
+        }
+        Component::Accordion(_)
+        | Component::AccordionItem
+        | Component::AccordionHeader
+        | Component::AccordionPanel
+        | Component::AccordionTrigger(_)
+        | Component::Avatar
+        | Component::AvatarImage(_)
+        | Component::AvatarFallback => materialize_accordion_or_avatar(
+            runtime, snapshot, arena, component, inherited, parts, window, cx,
         ),
-        Component::HFlex => flex_element(
-            runtime,
-            h_flex(),
-            id,
-            refinement,
-            behavior,
-            states,
-            children,
-            window,
-            cx,
+        Component::DockArea(_)
+        | Component::DockContent
+        | Component::VirtualList(_)
+        | Component::List(_) => materialize_dock_or_list(runtime, component, parts, window, cx),
+        Component::Input(handle) => materialize_input(runtime, handle, parts),
+        Component::OtpInput(_)
+        | Component::Textarea(_)
+        | Component::Editor(_)
+        | Component::NumberInput(_) => materialize_editor_component(
+            runtime, snapshot, arena, component, inherited, parts, window, cx,
         ),
-        Component::VFlex => flex_element(
-            runtime,
-            v_flex(),
-            id,
-            refinement,
-            behavior,
-            states,
-            children,
-            window,
-            cx,
-        ),
-        Component::Module(spec) => {
-            let registry = spec.policy.modules();
-            let component = registry
-                .get(&spec.module)
-                .and_then(|module| module.resolve_component(&spec.component));
-            let Ok(component) = component else {
-                tracing::warn!(
-                    "component `{}.{}` was revoked before materialization",
-                    spec.module,
-                    spec.component
-                );
-                return div().into_any_element();
+    }
+}
+
+#[inline(never)]
+fn materialize_flex_component(
+    runtime: &Rc<ShellRuntime>,
+    id: SpecId,
+    component: Component,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    let base = match component {
+        Component::Div => div(),
+        Component::HFlex => h_flex(),
+        Component::VFlex => v_flex(),
+        _ => unreachable!(),
+    };
+    flex_element(runtime, base, id, refinement, behavior, states, children, window, cx)
+}
+
+#[inline(never)]
+fn materialize_module_component(
+    spec: crate::spec::ModuleComponentSpec,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts { children, .. } = *parts;
+    let registry = spec.policy.modules();
+    let component = registry
+        .get(&spec.module)
+        .and_then(|module| module.resolve_component(&spec.component));
+    let Ok(component) = component else {
+        tracing::warn!(
+            "component `{}.{}` was revoked before materialization",
+            spec.module,
+            spec.component
+        );
+        return div().into_any_element();
+    };
+    component.build(
+        crate::ComponentArgs {
+            id: &spec.id,
+            props: &spec.props,
+            children: children.into_vec(),
+        },
+        window,
+        cx,
+    )
+}
+
+#[inline(never)]
+fn materialize_text_view(
+    runtime: &Rc<ShellRuntime>,
+    spec: crate::spec::TextViewSpec,
+    parts: Box<MaterializeParts>,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        ..
+    } = *parts;
+    // HERDR: a cheap clone, for the offsets below.
+    let source_text = spec.text.clone();
+    let mut view = match spec.format {
+        crate::spec::TextViewFormat::Html => TextView::html(spec.id, spec.text),
+        crate::spec::TextViewFormat::Markdown => TextView::markdown(spec.id, spec.text),
+    }
+    .style(TextViewStyle::from_theme(&Theme::global(cx)));
+    if let Some(selectable) = behavior.selectable {
+        view = view.selectable(selectable);
+    }
+    if let Some(scrollable) = behavior.text_scrollable {
+        view = view.scrollable(scrollable);
+    }
+    if let Some(raw_html) = behavior.raw_html {
+        view = view.markdown_raw_html(raw_html);
+    }
+    // HERDR: highlights and selection reports, in UTF-16 offsets of
+    // the Markdown source, the way a script indexes its strings.
+    for &(start, end, color) in &behavior.text_highlights {
+        if let Some(range) = utf16_range_to_bytes(&source_text, start..end) {
+            view = view.highlight_source_range(range, color);
+        }
+    }
+    if let Some(callback) = behavior.on_selection_change {
+        let route = crate::script_callback::ScriptCallbackRoute::new(
+            Rc::downgrade(runtime),
+            callback,
+        );
+        view = view.on_selection_change(move |selection, window, cx| {
+            let value = selection.map_or(crate::HostValue::Null, |selection| {
+                selection_value(&source_text, selection)
+            });
+            route.emit(value, window, cx);
+        });
+    }
+    if let Some(callback) = behavior.on_link_click {
+        let route = crate::script_callback::ScriptCallbackRoute::new(
+            Rc::downgrade(runtime),
+            callback,
+        );
+        view = view.on_link_click(move |url, _event, window, cx| {
+            route.emit(crate::HostValue::from(url.to_string()), window, cx);
+        });
+    } else {
+        view = view.on_link_click(|url, event, _, cx| {
+            // Preserve Base's activation behavior, but apply Shell's URL rules.
+            let activate = match event {
+                gpui::ClickEvent::Mouse(click) => {
+                    matches!(click.up.button, MouseButton::Left | MouseButton::Middle)
+                }
+                gpui::ClickEvent::Keyboard(_) => true,
+                gpui::ClickEvent::Touch(click) => !click.long_press,
             };
-            component.build(
-                crate::ComponentArgs {
-                    id: &spec.id,
-                    props: &spec.props,
-                    children: children.into_vec(),
-                },
+            if activate && is_openable_url(url) {
+                cx.open_url(url);
+            }
+        });
+    }
+    Styled::style(&mut view).refine(&refinement);
+    text_view::with_policy(view, spec.policy).into_any_element()
+}
+
+#[inline(never)]
+fn materialize_text_run(value: String, parts: Box<MaterializeParts>) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    // A text run, not a `div` holding one. GPUI implements
+    // `IntoElement` for a string, so `div().child("x")` is one element
+    // with text in it — and a string only ever reaches here as a child,
+    // because that is the only way to write text now. Wrapping it would
+    // put a second box inside every label, which is a layout the script
+    // did not ask for.
+    //
+    // Nothing can be hung on it: it has no identity and no
+    // interactivity, so a role or a tab stop belongs on the element
+    // holding it.
+    warn_unhonoured_a11y(&behavior, "text", &[]);
+    warn_without_surface("text", &refinement, &states, &children);
+    SharedString::from(value).into_any_element()
+}
+
+#[inline(never)]
+fn materialize_button(
+    runtime: &Rc<ShellRuntime>,
+    id: String,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    warn_ignored_key(&behavior, "Button");
+    warn_unhonoured_a11y(
+        &behavior,
+        "Button",
+        &["track_focus", "tab_index", "tab_stop", "role"],
+    );
+    let mut button = Button::new(SharedString::from(id))
+        .disabled(behavior.disabled)
+        .selected(behavior.selected);
+
+    if let Some(label) = behavior.accessibility_label.clone() {
+        button = button.accessibility_label(label);
+    }
+
+    // Base's own builders, not GPUI's: `Button::render` builds the
+    // focus handle it tracks from these three fields, so the trait
+    // methods of the same name would be overwritten a moment later.
+    if let Some(focus) = tracked_focus(runtime, &behavior, "Button") {
+        button = button.track_focus(&focus);
+    }
+    if let Some(index) = behavior.tab_index {
+        button = button.tab_index(index);
+    }
+    if let Some(stop) = behavior.tab_stop {
+        button = button.tab_stop(stop);
+    }
+    // `Button::role` overrides the implicit `Role::Button`, which is
+    // what makes a button that opens a menu announce itself as one.
+    if let Some(role) = behavior.role {
+        button = button.role(role);
+    }
+
+    if let Some(callback) = behavior.on_click {
+        let runtime = Rc::downgrade(runtime);
+        button = button.on_click(move |event, window, cx| {
+            dispatch_click(&runtime, callback, event, window, cx);
+        });
+    }
+
+    let button = with_hover(button, &states);
+    let button = with_active_and_focus(button, &states);
+    let button = components::tooltip::with_tooltip(button, &behavior, window);
+    let button = with_input_handlers(button, &behavior, runtime);
+    finish(button, refinement, children)
+}
+
+#[inline(never)]
+fn materialize_link(
+    runtime: &Rc<ShellRuntime>,
+    id: String,
+    parts: Box<MaterializeParts>,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    warn_ignored_key(&behavior, "Link");
+    // No `track_focus`: base's `Link` builds its own keyed handle and
+    // has no builder to replace it, so a script's handle would name a
+    // focus target the link never focuses.
+    warn_unhonoured_a11y(&behavior, "Link", &["tab_index", "tab_stop"]);
+    let mut link = Link::new(SharedString::from(id)).disabled(behavior.disabled);
+    if let Some(label) = behavior.accessibility_label.clone() {
+        link = link.accessibility_label(label);
+    }
+    if let Some(index) = behavior.tab_index {
+        link = link.tab_index(index);
+    }
+    if let Some(stop) = behavior.tab_stop {
+        link = link.tab_stop(stop);
+    }
+    if let Some(href) = behavior.href.clone() {
+        link = link
+            .href(href)
+            .open_with(|href, _, _, cx| cx.open_url(href));
+    }
+    if let Some(callback) = behavior.on_click {
+        let runtime = Rc::downgrade(runtime);
+        link = link.on_activate(move |event, window, cx| {
+            dispatch_click(&runtime, callback, event, window, cx);
+        });
+    }
+    let link = with_hover(link, &states);
+    let link = with_active_and_focus(link, &states);
+    let link = with_input_handlers(link, &behavior, runtime);
+    finish(link, refinement, children)
+}
+
+#[inline(never)]
+fn materialize_checkbox(
+    runtime: &Rc<ShellRuntime>,
+    id: String,
+    parts: Box<MaterializeParts>,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    warn_ignored_key(&behavior, "Checkbox");
+    warn_unhonoured_a11y(
+        &behavior,
+        "Checkbox",
+        &["track_focus", "tab_index", "tab_stop", "role"],
+    );
+    let mut checkbox = Checkbox::new(SharedString::from(id))
+        .disabled(behavior.disabled)
+        .checked(behavior.checked);
+
+    if let Some(label) = behavior.accessibility_label.clone() {
+        checkbox = checkbox.accessibility_label(label);
+    }
+
+    if let Some(focus) = tracked_focus(runtime, &behavior, "Checkbox") {
+        checkbox = checkbox.track_focus(&focus);
+    }
+    if let Some(index) = behavior.tab_index {
+        checkbox = checkbox.tab_index(index);
+    }
+    if let Some(stop) = behavior.tab_stop {
+        checkbox = checkbox.tab_stop(stop);
+    }
+    // The override is what turns a checkbox into a menu item that
+    // carries a check, which is a different announcement.
+    if let Some(role) = behavior.role {
+        checkbox = checkbox.role(role);
+    }
+
+    if let Some(callback) = behavior.on_change {
+        let runtime = Rc::downgrade(runtime);
+        checkbox = checkbox.on_change(move |state, _, window, cx| {
+            dispatch_change(
+                &runtime,
+                callback,
+                matches!(state, CheckboxState::Checked),
                 window,
                 cx,
-            )
-        }
-        Component::TextView(spec) => {
-            // HERDR: a cheap clone, for the offsets below.
-            let source_text = spec.text.clone();
-            let mut view = match spec.format {
-                crate::spec::TextViewFormat::Html => TextView::html(spec.id, spec.text),
-                crate::spec::TextViewFormat::Markdown => TextView::markdown(spec.id, spec.text),
-            }
-            .style(TextViewStyle::from_theme(&Theme::global(cx)));
-            if let Some(selectable) = behavior.selectable {
-                view = view.selectable(selectable);
-            }
-            if let Some(scrollable) = behavior.text_scrollable {
-                view = view.scrollable(scrollable);
-            }
-            if let Some(raw_html) = behavior.raw_html {
-                view = view.markdown_raw_html(raw_html);
-            }
-            // HERDR: highlights and selection reports, in UTF-16 offsets of
-            // the Markdown source, the way a script indexes its strings.
-            for &(start, end, color) in &behavior.text_highlights {
-                if let Some(range) = utf16_range_to_bytes(&source_text, start..end) {
-                    view = view.highlight_source_range(range, color);
-                }
-            }
-            if let Some(callback) = behavior.on_selection_change {
-                let route = crate::script_callback::ScriptCallbackRoute::new(
-                    Rc::downgrade(runtime),
-                    callback,
-                );
-                view = view.on_selection_change(move |selection, window, cx| {
-                    let value = selection.map_or(crate::HostValue::Null, |selection| {
-                        selection_value(&source_text, selection)
-                    });
-                    route.emit(value, window, cx);
-                });
-            }
-            if let Some(callback) = behavior.on_link_click {
-                let route = crate::script_callback::ScriptCallbackRoute::new(
-                    Rc::downgrade(runtime),
-                    callback,
-                );
-                view = view.on_link_click(move |url, _event, window, cx| {
-                    route.emit(crate::HostValue::from(url.to_string()), window, cx);
-                });
-            } else {
-                view = view.on_link_click(|url, event, _, cx| {
-                    // Preserve Base's activation behavior, but apply Shell's URL rules.
-                    let activate = match event {
-                        gpui::ClickEvent::Mouse(click) => {
-                            matches!(click.up.button, MouseButton::Left | MouseButton::Middle)
-                        }
-                        gpui::ClickEvent::Keyboard(_) => true,
-                        gpui::ClickEvent::Touch(click) => !click.long_press,
-                    };
-                    if activate && is_openable_url(url) {
-                        cx.open_url(url);
-                    }
-                });
-            }
-            Styled::style(&mut view).refine(&refinement);
-            text_view::with_policy(view, spec.policy).into_any_element()
-        }
-        Component::Text(value) => {
-            // A text run, not a `div` holding one. GPUI implements
-            // `IntoElement` for a string, so `div().child("x")` is one element
-            // with text in it — and a string only ever reaches here as a child,
-            // because that is the only way to write text now. Wrapping it would
-            // put a second box inside every label, which is a layout the script
-            // did not ask for.
-            //
-            // Nothing can be hung on it: it has no identity and no
-            // interactivity, so a role or a tab stop belongs on the element
-            // holding it.
-            warn_unhonoured_a11y(&behavior, "text", &[]);
-            warn_without_surface("text", &refinement, &states, &children);
-            SharedString::from(value).into_any_element()
-        }
-        Component::Button(id) => {
-            warn_ignored_key(&behavior, "Button");
-            warn_unhonoured_a11y(
-                &behavior,
-                "Button",
-                &["track_focus", "tab_index", "tab_stop", "role"],
             );
-            let mut button = Button::new(SharedString::from(id))
-                .disabled(behavior.disabled)
-                .selected(behavior.selected);
+        });
+    }
 
-            if let Some(label) = behavior.accessibility_label.clone() {
-                button = button.accessibility_label(label);
-            }
+    let checkbox = with_hover(checkbox, &states);
+    let checkbox = with_active_and_focus(checkbox, &states);
+    let checkbox = with_input_handlers(checkbox, &behavior, runtime);
+    finish(checkbox, refinement, children)
+}
 
-            // Base's own builders, not GPUI's: `Button::render` builds the
-            // focus handle it tracks from these three fields, so the trait
-            // methods of the same name would be overwritten a moment later.
-            if let Some(focus) = tracked_focus(runtime, &behavior, "Button") {
-                button = button.track_focus(&focus);
-            }
-            if let Some(index) = behavior.tab_index {
-                button = button.tab_index(index);
-            }
-            if let Some(stop) = behavior.tab_stop {
-                button = button.tab_stop(stop);
-            }
-            // `Button::role` overrides the implicit `Role::Button`, which is
-            // what makes a button that opens a menu announce itself as one.
-            if let Some(role) = behavior.role {
-                button = button.role(role);
-            }
+#[inline(never)]
+fn materialize_switch(
+    runtime: &Rc<ShellRuntime>,
+    id: String,
+    parts: Box<MaterializeParts>,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    warn_ignored_key(&behavior, "Switch");
+    // Like `Link`, `Switch` builds its own keyed focus handle and
+    // announces `Role::Switch` itself.
+    warn_unhonoured_a11y(&behavior, "Switch", &["tab_index", "tab_stop"]);
+    let mut switch = Switch::new(SharedString::from(id))
+        .disabled(behavior.disabled)
+        .checked(behavior.checked);
 
-            if let Some(callback) = behavior.on_click {
-                let runtime = Rc::downgrade(runtime);
-                button = button.on_click(move |event, window, cx| {
-                    dispatch_click(&runtime, callback, event, window, cx);
-                });
-            }
+    if let Some(index) = behavior.tab_index {
+        switch = switch.tab_index(index);
+    }
+    if let Some(stop) = behavior.tab_stop {
+        switch = switch.tab_stop(stop);
+    }
 
-            let button = with_hover(button, &states);
-            let button = with_active_and_focus(button, &states);
-            let button = components::tooltip::with_tooltip(button, &behavior, window);
-            let button = with_input_handlers(button, &behavior, runtime);
-            finish(button, refinement, children)
-        }
-        Component::Link(id) => {
-            warn_ignored_key(&behavior, "Link");
-            // No `track_focus`: base's `Link` builds its own keyed handle and
-            // has no builder to replace it, so a script's handle would name a
-            // focus target the link never focuses.
-            warn_unhonoured_a11y(&behavior, "Link", &["tab_index", "tab_stop"]);
-            let mut link = Link::new(SharedString::from(id)).disabled(behavior.disabled);
-            if let Some(label) = behavior.accessibility_label.clone() {
-                link = link.accessibility_label(label);
-            }
-            if let Some(index) = behavior.tab_index {
-                link = link.tab_index(index);
-            }
-            if let Some(stop) = behavior.tab_stop {
-                link = link.tab_stop(stop);
-            }
-            if let Some(href) = behavior.href.clone() {
-                link = link
-                    .href(href)
-                    .open_with(|href, _, _, cx| cx.open_url(href));
-            }
-            if let Some(callback) = behavior.on_click {
-                let runtime = Rc::downgrade(runtime);
-                link = link.on_activate(move |event, window, cx| {
-                    dispatch_click(&runtime, callback, event, window, cx);
-                });
-            }
-            let link = with_hover(link, &states);
-            let link = with_active_and_focus(link, &states);
-            let link = with_input_handlers(link, &behavior, runtime);
-            finish(link, refinement, children)
-        }
-        Component::Checkbox(id) => {
-            warn_ignored_key(&behavior, "Checkbox");
-            warn_unhonoured_a11y(
-                &behavior,
-                "Checkbox",
-                &["track_focus", "tab_index", "tab_stop", "role"],
-            );
-            let mut checkbox = Checkbox::new(SharedString::from(id))
-                .disabled(behavior.disabled)
-                .checked(behavior.checked);
+    if let Some(callback) = behavior.on_change {
+        let runtime = Rc::downgrade(runtime);
+        switch = switch.on_change(move |checked, _, window, cx| {
+            dispatch_change(&runtime, callback, checked, window, cx);
+        });
+    }
 
-            if let Some(label) = behavior.accessibility_label.clone() {
-                checkbox = checkbox.accessibility_label(label);
-            }
+    // `Switch` itself is not interactive — `SwitchTrack` is — so a
+    // state style on the switch root has nowhere to land. Saying so is
+    // better than dropping it without a word.
+    if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
+        tracing::warn!(
+            "state styles on a Switch are ignored; style the row around it instead"
+        );
+    }
+    let switch = with_input_handlers(switch, &behavior, runtime);
+    finish(switch, refinement, children)
+}
 
-            if let Some(focus) = tracked_focus(runtime, &behavior, "Checkbox") {
-                checkbox = checkbox.track_focus(&focus);
-            }
-            if let Some(index) = behavior.tab_index {
-                checkbox = checkbox.tab_index(index);
-            }
-            if let Some(stop) = behavior.tab_stop {
-                checkbox = checkbox.tab_stop(stop);
-            }
-            // The override is what turns a checkbox into a menu item that
-            // carries a check, which is a different announcement.
-            if let Some(role) = behavior.role {
-                checkbox = checkbox.role(role);
-            }
-
-            if let Some(callback) = behavior.on_change {
-                let runtime = Rc::downgrade(runtime);
-                checkbox = checkbox.on_change(move |state, _, window, cx| {
-                    dispatch_change(
-                        &runtime,
-                        callback,
-                        matches!(state, CheckboxState::Checked),
-                        window,
-                        cx,
-                    );
-                });
-            }
-
-            let checkbox = with_hover(checkbox, &states);
-            let checkbox = with_active_and_focus(checkbox, &states);
-            let checkbox = with_input_handlers(checkbox, &behavior, runtime);
-            finish(checkbox, refinement, children)
-        }
-        Component::Switch(id) => {
-            warn_ignored_key(&behavior, "Switch");
-            // Like `Link`, `Switch` builds its own keyed focus handle and
-            // announces `Role::Switch` itself.
-            warn_unhonoured_a11y(&behavior, "Switch", &["tab_index", "tab_stop"]);
-            let mut switch = Switch::new(SharedString::from(id))
-                .disabled(behavior.disabled)
-                .checked(behavior.checked);
-
-            if let Some(index) = behavior.tab_index {
-                switch = switch.tab_index(index);
-            }
-            if let Some(stop) = behavior.tab_stop {
-                switch = switch.tab_stop(stop);
-            }
-
-            if let Some(callback) = behavior.on_change {
-                let runtime = Rc::downgrade(runtime);
-                switch = switch.on_change(move |checked, _, window, cx| {
-                    dispatch_change(&runtime, callback, checked, window, cx);
-                });
-            }
-
-            // `Switch` itself is not interactive — `SwitchTrack` is — so a
-            // state style on the switch root has nowhere to land. Saying so is
-            // better than dropping it without a word.
-            if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-                tracing::warn!(
-                    "state styles on a Switch are ignored; style the row around it instead"
-                );
-            }
-            let switch = with_input_handlers(switch, &behavior, runtime);
-            finish(switch, refinement, children)
-        }
+#[inline(never)]
+fn materialize_control_component(
+    runtime: &Rc<ShellRuntime>,
+    component: Component,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    match component {
         Component::Tabs(id) => {
             components::tabs::tab_list(runtime, id, refinement, behavior, states, children)
         }
@@ -1384,6 +1581,30 @@ fn materialize_component(
         Component::ToggleGroup(id) => {
             components::group::toggle_group(id, refinement, behavior, states, children)
         }
+        Component::Pagination(id) => {
+            components::pagination::pagination(&id, refinement, behavior, states, children)
+        }
+        Component::Scrollbar(id) => {
+            components::scrollbar::scrollbar(id, refinement, behavior, states, children, window, cx)
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[inline(never)]
+fn materialize_table_component(
+    runtime: &Rc<ShellRuntime>,
+    component: Component,
+    parts: Box<MaterializeParts>,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    match component {
         Component::Table(id) => {
             components::table::table(runtime, id, refinement, behavior, states, children)
         }
@@ -1417,6 +1638,31 @@ fn materialize_component(
         Component::TableCaption(id) => {
             components::table::table_caption(runtime, id, refinement, behavior, states, children)
         }
+        _ => unreachable!(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn materialize_resizable_component(
+    runtime: &Rc<ShellRuntime>,
+    snapshot: Option<&RenderSnapshot>,
+    arena: &SpecArena,
+    node: &SpecNode,
+    component: Component,
+    inherited: gpui::Hsla,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    match component {
         Component::Resizable(id, axis) => components::resizable::panel_group(
             ChildSpecs {
                 runtime,
@@ -1438,6 +1684,25 @@ fn materialize_component(
         Component::ResizablePanel => {
             components::resizable::orphan_panel(refinement, behavior, states, children)
         }
+        _ => unreachable!(),
+    }
+}
+
+#[inline(never)]
+fn materialize_slider_component(
+    runtime: &Rc<ShellRuntime>,
+    component: Component,
+    parts: Box<MaterializeParts>,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    match component {
         Component::Slider(handle) => {
             components::slider::slider(runtime, handle, refinement, behavior, states, children)
         }
@@ -1450,6 +1715,25 @@ fn materialize_component(
         Component::SliderThumb(handle) => components::slider::slider_thumb(
             runtime, handle, refinement, behavior, states, children, cx,
         ),
+        _ => unreachable!(),
+    }
+}
+
+#[inline(never)]
+fn materialize_overlay_component(
+    runtime: &Rc<ShellRuntime>,
+    component: Component,
+    parts: Box<MaterializeParts>,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        slots,
+        ..
+    } = *parts;
+    match component {
         Component::Collapsible => {
             components::collapsible::collapsible(refinement, behavior, states, slots, children)
         }
@@ -1471,6 +1755,26 @@ fn materialize_component(
         Component::DatePicker(id, focus) => components::select::date_picker(
             runtime, id, focus, refinement, behavior, states, children,
         ),
+        _ => unreachable!(),
+    }
+}
+
+#[inline(never)]
+fn materialize_media_component(
+    node: &SpecNode,
+    id: SpecId,
+    component: Component,
+    inherited: gpui::Hsla,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        ..
+    } = *parts;
+    match component {
         Component::Svg(path) => {
             // GPUI paints an svg only when the element's own style carries a
             // text color, and an inherited color reaches children as a text
@@ -1498,32 +1802,6 @@ fn materialize_component(
             }
             image.into_any_element()
         }
-        Component::Accordion(id) => {
-            components::accordion::accordion(&id, refinement, behavior, children)
-        }
-        Component::AccordionItem => components::accordion::accordion_item(
-            runtime, snapshot, arena, inherited, refinement, behavior, states, slot_specs,
-            children, window, cx,
-        ),
-        Component::AccordionHeader => {
-            components::accordion::orphan("AccordionHeader", "an AccordionItem's `header` slot")
-        }
-        Component::AccordionPanel => {
-            components::accordion::orphan("AccordionPanel", "an AccordionItem's `panel` slot")
-        }
-        Component::AccordionTrigger(_) => components::accordion::orphan(
-            "AccordionTrigger",
-            "an AccordionHeader.new(trigger) call",
-        ),
-        Component::Pagination(id) => {
-            components::pagination::pagination(&id, refinement, behavior, states, children)
-        }
-        Component::Avatar => components::avatar::avatar(
-            runtime, snapshot, arena, inherited, refinement, behavior, states, slot_specs,
-            children, window, cx,
-        ),
-        Component::AvatarImage(_) => components::avatar::orphan("AvatarImage"),
-        Component::AvatarFallback => components::avatar::orphan("AvatarFallback"),
         Component::Image(path) => {
             warn_unhonoured_a11y(&behavior, "image", &[]);
             // HERDR: animated images need an identity to retain their frame state.
@@ -1550,9 +1828,74 @@ fn materialize_component(
             )
             .into_any_element()
         }
-        Component::Scrollbar(id) => {
-            components::scrollbar::scrollbar(id, refinement, behavior, states, children, window, cx)
+        _ => unreachable!(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn materialize_accordion_or_avatar(
+    runtime: &Rc<ShellRuntime>,
+    snapshot: Option<&RenderSnapshot>,
+    arena: &SpecArena,
+    component: Component,
+    inherited: gpui::Hsla,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        slot_specs,
+        ..
+    } = *parts;
+    match component {
+        Component::Accordion(id) => {
+            components::accordion::accordion(&id, refinement, behavior, children)
         }
+        Component::AccordionItem => components::accordion::accordion_item(
+            runtime, snapshot, arena, inherited, refinement, behavior, states, slot_specs,
+            children, window, cx,
+        ),
+        Component::AccordionHeader => {
+            components::accordion::orphan("AccordionHeader", "an AccordionItem's `header` slot")
+        }
+        Component::AccordionPanel => {
+            components::accordion::orphan("AccordionPanel", "an AccordionItem's `panel` slot")
+        }
+        Component::AccordionTrigger(_) => components::accordion::orphan(
+            "AccordionTrigger",
+            "an AccordionHeader.new(trigger) call",
+        ),
+        Component::Avatar => components::avatar::avatar(
+            runtime, snapshot, arena, inherited, refinement, behavior, states, slot_specs,
+            children, window, cx,
+        ),
+        Component::AvatarImage(_) => components::avatar::orphan("AvatarImage"),
+        Component::AvatarFallback => components::avatar::orphan("AvatarFallback"),
+        _ => unreachable!(),
+    }
+}
+
+#[inline(never)]
+fn materialize_dock_or_list(
+    runtime: &Rc<ShellRuntime>,
+    component: Component,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    match component {
         Component::DockArea(handle) => {
             let hooks = behavior.dock_chrome;
             components::dock::dock_area(
@@ -1566,74 +1909,112 @@ fn materialize_component(
         Component::List(spec) => components::list::list(
             runtime, &spec, refinement, behavior, states, children, window, cx,
         ),
-        Component::Input(handle) => {
-            // An input's focus belongs to its `InputState`, which is what
-            // `on_mouse_down` below hands it. A second handle on the frame
-            // would be a focus target the caret never follows.
-            warn_unhonoured_a11y(&behavior, "Input", &[]);
-            let Some(state) = runtime.entities().input(handle) else {
-                tracing::error!("input handle {handle} is no longer live");
-                return div().into_any_element();
-            };
+        _ => unreachable!(),
+    }
+}
 
-            // `InputBase` rather than a bare `div`: it is the foundational input
-            // frame, so it carries the input semantics, the focused state style
-            // and the accessibility role that a `div` around a text run does
-            // not. `Input` itself draws the text and nothing else.
-            //
-            // Three defaults are applied before the script's own styling, so a
-            // script can override any of them but does not have to remember
-            // them:
-            //
-            // * a centered row — otherwise the text sits at the top of whatever
-            //   height the frame was given, which is what a missing `h` looks
-            //   like on screen;
-            // * full width, so the editable area is the frame rather than the
-            //   width of the text already in it;
-            // * a click anywhere in the frame focuses the input, because the
-            //   padding is part of the control as far as a user is concerned.
-            let focus_target = state.clone();
-            let mut frame = InputBase::new(("gpui-shell-input", handle))
-                .flex()
-                .items_center()
-                .w_full()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    focus_target.update(cx, |state, cx| state.focus(window, cx));
-                });
+#[inline(never)]
+fn materialize_input(
+    runtime: &Rc<ShellRuntime>,
+    handle: u64,
+    parts: Box<MaterializeParts>,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        ..
+    } = *parts;
+    // An input's focus belongs to its `InputState`, which is what
+    // `on_mouse_down` below hands it. A second handle on the frame
+    // would be a focus target the caret never follows.
+    warn_unhonoured_a11y(&behavior, "Input", &[]);
+    let Some(state) = runtime.entities().input(handle) else {
+        tracing::error!("input handle {handle} is no longer live");
+        return div().into_any_element();
+    };
 
-            frame.style().refine(&refinement);
-            frame.extend(children);
-            let frame = with_hover(frame, &states);
-            let frame = with_active_and_focus(frame, &states);
-            let callbacks = crate::InlineTokenCallbacks::new(
-                &state,
-                behavior
-                    .token
-                    .map(|id| crate::ComponentElementCallback::from_runtime(runtime, id)),
-                behavior
-                    .on_token_click
-                    .map(|id| crate::ComponentCallback::from_runtime(runtime, id)),
-            )
-            .with_hover(
-                &state,
-                behavior
-                    .on_token_hover
-                    .map(|id| crate::ComponentCallback::from_runtime(runtime, id)),
-            );
-            let input = callbacks.apply_hover(
-                callbacks.apply(
-                    Input::new(&state),
-                    |input, render| input.token(move |token, window, cx| render(token, window, cx)),
-                    |input, listen| {
-                        input.on_token_click(move |event, window, cx| listen(event, window, cx))
-                    },
-                ),
-                |input, listen| {
-                    input.on_token_hover(move |event, window, cx| listen(event, window, cx))
-                },
-            );
-            frame.child(input).into_any_element()
-        }
+    // `InputBase` rather than a bare `div`: it is the foundational input
+    // frame, so it carries the input semantics, the focused state style
+    // and the accessibility role that a `div` around a text run does
+    // not. `Input` itself draws the text and nothing else.
+    //
+    // Three defaults are applied before the script's own styling, so a
+    // script can override any of them but does not have to remember
+    // them:
+    //
+    // * a centered row — otherwise the text sits at the top of whatever
+    //   height the frame was given, which is what a missing `h` looks
+    //   like on screen;
+    // * full width, so the editable area is the frame rather than the
+    //   width of the text already in it;
+    // * a click anywhere in the frame focuses the input, because the
+    //   padding is part of the control as far as a user is concerned.
+    let focus_target = state.clone();
+    let mut frame = InputBase::new(("gpui-shell-input", handle))
+        .flex()
+        .items_center()
+        .w_full()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            focus_target.update(cx, |state, cx| state.focus(window, cx));
+        });
+
+    frame.style().refine(&refinement);
+    frame.extend(children);
+    let frame = with_hover(frame, &states);
+    let frame = with_active_and_focus(frame, &states);
+    let callbacks = crate::InlineTokenCallbacks::new(
+        &state,
+        behavior
+            .token
+            .map(|id| crate::ComponentElementCallback::from_runtime(runtime, id)),
+        behavior
+            .on_token_click
+            .map(|id| crate::ComponentCallback::from_runtime(runtime, id)),
+    )
+    .with_hover(
+        &state,
+        behavior
+            .on_token_hover
+            .map(|id| crate::ComponentCallback::from_runtime(runtime, id)),
+    );
+    let input = callbacks.apply_hover(
+        callbacks.apply(
+            Input::new(&state),
+            |input, render| input.token(move |token, window, cx| render(token, window, cx)),
+            |input, listen| {
+                input.on_token_click(move |event, window, cx| listen(event, window, cx))
+            },
+        ),
+        |input, listen| {
+            input.on_token_hover(move |event, window, cx| listen(event, window, cx))
+        },
+    );
+    frame.child(input).into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn materialize_editor_component(
+    runtime: &Rc<ShellRuntime>,
+    snapshot: Option<&RenderSnapshot>,
+    arena: &SpecArena,
+    component: Component,
+    inherited: gpui::Hsla,
+    parts: Box<MaterializeParts>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let MaterializeParts {
+        refinement,
+        behavior,
+        states,
+        children,
+        slot_specs,
+        ..
+    } = *parts;
+    match component {
         Component::OtpInput(handle) => components::otp_input::otp_input(
             runtime, handle, refinement, behavior, states, children, window, cx,
         ),
@@ -1648,6 +2029,7 @@ fn materialize_component(
             runtime, snapshot, arena, handle, inherited, refinement, behavior, states, slot_specs,
             children, window, cx,
         ),
+        _ => unreachable!(),
     }
 }
 
@@ -1922,7 +2304,7 @@ where
         if let Some(callback) = behavior.on_scroll_wheel {
             let runtime = Rc::downgrade(runtime);
             let bounds = Rc::clone(&bounds);
-            element = element.on_scroll_wheel(move |event, window, cx| {
+            element = element.on_scroll(move |event, window, cx| {
                 let Some(runtime) = runtime.upgrade() else {
                     return;
                 };
@@ -2379,11 +2761,6 @@ struct SizeObserver {
     runtime: Weak<ShellRuntime>,
 }
 
-impl IntoElement for SizeObserver {
-    type Element = Self;
-    fn into_element(self) -> Self { self }
-}
-
 impl gpui::Element for SizeObserver {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -2728,6 +3105,32 @@ pub(in crate::materialize) fn resolve_ops(
                                     .unwrap_or(Duration::ZERO),
                                 damping: *damping as f32,
                                 epsilon: *epsilon as f32,
+                            },
+                        },
+                    );
+                }
+            }
+            SpecOp::Method("enter", args) => {
+                if let [
+                    Bridged::Str(property),
+                    Bridged::Number(from),
+                    Bridged::Number(duration),
+                    Bridged::Number(delay),
+                    Bridged::Str(easing),
+                ] = args.as_slice()
+                    && let Some(property) = MotionProperty::parse(property)
+                {
+                    set_motion(
+                        &mut motions,
+                        Motion {
+                            property,
+                            policy: MotionPolicy::Enter {
+                                from: *from as f32,
+                                duration: checked_milliseconds(f64::from(*duration))
+                                    .unwrap_or(Duration::ZERO),
+                                delay: checked_milliseconds(f64::from(*delay))
+                                    .unwrap_or(Duration::ZERO),
+                                easing: easing.clone(),
                             },
                         },
                     );
@@ -3104,6 +3507,12 @@ fn apply_loops<'a>(behavior: &'a Behavior, refinement: &mut StyleRefinement, win
             _ => ease_in_out_cubic(x),
         };
         let value = l.from + (l.to - l.from) * eased;
+        // HERDR: with reduced motion a pulse holds still, at its clearest.
+        let value = match (cx.reduce_motion(), l.property) {
+            (false, _) => value,
+            (true, MotionProperty::Opacity) => l.from.max(l.to),
+            (true, _) => l.from,
+        };
         match l.property {
             MotionProperty::Opacity => refinement.opacity = Some(value.clamp(0.0, 1.0)),
             MotionProperty::Width => refinement.size.width = Some(gpui::px(value).into()),
@@ -3111,16 +3520,23 @@ fn apply_loops<'a>(behavior: &'a Behavior, refinement: &mut StyleRefinement, win
             MotionProperty::Left => refinement.inset.left = Some(gpui::px(value).into()),
             MotionProperty::Top => refinement.inset.top = Some(gpui::px(value).into()),
         }
-        next = next.min(1000.0 / 30.0);
+        if !cx.reduce_motion() {
+            next = next.min(1000.0 / 30.0);
+        }
+    }
+    if next.is_infinite() {
+        return text;
     }
     wake_view_after(Duration::from_secs_f64(next.max(1.0) / 1000.0), window, cx);
     text
 }
 
 fn set_motion(motions: &mut SmallVec<[Motion; 2]>, motion: Motion) {
+    // HERDR: coming in and following later changes are separate motions of one property.
+    let enters = |m: &Motion| matches!(m.policy, MotionPolicy::Enter { .. });
     if let Some(existing) = motions
         .iter_mut()
-        .find(|existing| existing.property == motion.property)
+        .find(|existing| existing.property == motion.property && enters(existing) == enters(&motion))
     {
         *existing = motion;
     } else {
@@ -3135,7 +3551,14 @@ fn apply_motion(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if motions.is_empty() {
+        return;
+    }
+    let enter_identity = identity.clone();
     for motion in motions {
+        if matches!(motion.policy, MotionPolicy::Enter { .. }) {
+            continue;
+        }
         let channel = motion.property.channel();
         match motion.property {
             MotionProperty::Opacity => {
@@ -3182,6 +3605,65 @@ fn apply_motion(
                 window,
                 cx,
             ),
+        }
+    }
+    apply_enter(&enter_identity, motions, refinement, window, cx);
+}
+
+/// HERDR: the element's way in, over whatever its styles and transitions say now.
+/// Its progress is retained like a transition's, so it starts again only when
+/// the element has been away.
+fn apply_enter(
+    identity: &gpui::ElementId,
+    motions: &[Motion],
+    refinement: &mut StyleRefinement,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if cx.reduce_motion() || checking() {
+        return;
+    }
+    for motion in motions {
+        let MotionPolicy::Enter { from, duration, delay, easing } = &motion.policy else {
+            continue;
+        };
+        let channel = match motion.property {
+            MotionProperty::Opacity => "opacity-enter",
+            MotionProperty::Width => "width-enter",
+            MotionProperty::Height => "height-enter",
+            MotionProperty::Left => "left-enter",
+            MotionProperty::Top => "top-enter",
+        };
+        let shown = window.use_keyed_state((identity.clone(), channel), cx, |_, _| false);
+        let started = *shown.read(cx);
+        if !started {
+            shown.update(cx, |shown, _| *shown = true);
+            window.request_animation_frame();
+        }
+        let progress = transition(
+            ((identity.clone(), channel), "progress"),
+            if started { 1.0 } else { 0.0 },
+            transition_policy(*duration, *delay, easing),
+            window,
+            cx,
+        );
+        let at = |target: f32| from + (target - from) * progress;
+        let length = |target: &mut Option<Length>, missing: Option<f32>| {
+            let end = match *target {
+                Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels)))) => Some(f32::from(pixels)),
+                None => missing,
+                _ => None,
+            };
+            if let Some(end) = end {
+                *target = Some(gpui::px(at(end)).into());
+            }
+        };
+        match motion.property {
+            MotionProperty::Opacity => refinement.opacity = Some(at(refinement.opacity.unwrap_or(1.0)).clamp(0.0, 1.0)),
+            MotionProperty::Width => length(&mut refinement.size.width, None),
+            MotionProperty::Height => length(&mut refinement.size.height, None),
+            MotionProperty::Left => length(&mut refinement.inset.left, Some(0.0)),
+            MotionProperty::Top => length(&mut refinement.inset.top, Some(0.0)),
         }
     }
 }
@@ -3232,6 +3714,7 @@ fn sample_f32(
             window,
             cx,
         ),
+        MotionPolicy::Enter { .. } => target,
         MotionPolicy::Spring {
             response,
             damping,
@@ -3268,6 +3751,7 @@ fn sample_pixels(
             window,
             cx,
         ),
+        MotionPolicy::Enter { .. } => target,
         MotionPolicy::Spring {
             response,
             damping,
@@ -3843,6 +4327,24 @@ mod motion_identity_tests {
 
         assert_eq!(motions.len(), 1);
         assert!(matches!(motions[0].policy, MotionPolicy::Spring { .. }));
+
+        // HERDR: the way in stands beside it, and the last of those wins too.
+        for from in [8.0, 12.0] {
+            set_motion(
+                &mut motions,
+                Motion {
+                    property: MotionProperty::Left,
+                    policy: MotionPolicy::Enter {
+                        from,
+                        duration: Duration::from_millis(200),
+                        delay: Duration::ZERO,
+                        easing: "ease-out".to_owned(),
+                    },
+                },
+            );
+        }
+        assert_eq!(motions.len(), 2);
+        assert!(matches!(motions[1].policy, MotionPolicy::Enter { from: 12.0, .. }));
     }
 
     /// The accessibility calls land on the fields GPUI reads them back from.

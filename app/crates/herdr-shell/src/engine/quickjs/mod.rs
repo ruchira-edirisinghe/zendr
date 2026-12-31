@@ -4425,7 +4425,7 @@ impl ShellRuntime {
     pub(crate) fn dispatch_scroll_wheel(
         self: &Rc<Self>,
         id: CallbackId,
-        event: &gpui::ScrollWheelEvent,
+        event: &gpui::ScrollEvent,
         line_height: gpui::Pixels,
         bounds: Option<gpui::Bounds<gpui::Pixels>>,
         window: &mut Window,
@@ -6152,6 +6152,33 @@ globalThis.__gpui = (() => {
       );
     }
     __apply(this.__id, "loop", [property, policy.from, policy.to, period, easing]);
+    return this;
+  };
+
+  // HERDR: how an element comes in, once, when it first shows (and again if it
+  // has been away): from `from` to its own value. Native, like transition.
+  methods.enter = function (property, options) {
+    property = String(property);
+    if (!["opacity", "width", "height", "left", "top"].includes(property)) {
+      throw new TypeError(
+        "enter(property, policy) supports opacity, width, height, left or top; got " +
+          JSON.stringify(property),
+      );
+    }
+    const policy = typeof options === "number" ? { from: options } : (options ?? {});
+    const from = policy.from ?? 0;
+    if (typeof from !== "number" || !Number.isFinite(from)) {
+      throw new TypeError("enter(property, policy) needs a number for from");
+    }
+    const duration = finiteDuration(policy.duration ?? 200, "enter duration");
+    const delay = finiteDuration(policy.delay ?? 0, "enter delay");
+    const easing = policy.easing ?? "ease-out";
+    if (!["linear", "ease-in", "ease-out", "ease-in-out"].includes(easing)) {
+      throw new TypeError(
+        "enter easing must be linear, ease-in, ease-out or ease-in-out; got " + JSON.stringify(easing),
+      );
+    }
+    __apply(this.__id, "enter", [property, from, duration, delay, easing]);
     return this;
   };
 
@@ -8615,6 +8642,7 @@ impl ShellRuntime {
             | "transition"
             | "spring"
             | "frames"
+            | "enter"
             | "spin"
             | "loop" => {
                 let bridged = args.values(method)?;
@@ -8672,6 +8700,7 @@ impl ShellRuntime {
                     "transition" => "transition",
                     "spring" => "spring",
                     "frames" => "frames",
+                    "enter" => "enter",
                     "spin" => "spin",
                     "loop" => "loop",
                     "href" => "href",

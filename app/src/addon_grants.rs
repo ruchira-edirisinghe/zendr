@@ -1,7 +1,9 @@
 //! What an add-on may do. Zendr's own mods may do everything; an add-on (a mod folder Settings
 //! → Add-ons copied in, marked `.zendr-addon`) gets what its catalog entry declares
 //! (`permissions`, kept honest by scripts/addon_permissions.py --check), narrowed to what the
-//! person agreed to when they turned it on (settings.json `addon_permissions.<id>`).
+//! person agreed to when they turned it on (settings.json `addon_permissions.<id>`). One
+//! installed from the Herdr gallery has its entry in gallery/installed.json: what Settings
+//! read from its code when it was installed.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -39,7 +41,20 @@ fn read_json(p: PathBuf) -> Value {
 }
 
 fn catalog() -> Value {
-    read_json(crate::mods::app_dir().join("addons").join("catalog.json"))
+    let app = crate::mods::app_dir();
+    both(read_json(app.join("addons").join("catalog.json")), read_json(app.join("gallery").join("installed.json")))
+}
+
+/// The add-ons Zendr ships, then the ones from the gallery: a shipped one's entry comes first.
+fn both(shipped: Value, installed: Value) -> Value {
+    let list = |v: Value| match v {
+        Value::Object(mut o) => o.remove("addons").and_then(|a| if let Value::Array(a) = a { Some(a) } else { None }).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let mut all = list(shipped);
+    // One without permissions was not written by Settings: it gets none.
+    all.extend(list(installed).into_iter().filter(|a| a.get("permissions").is_some()));
+    serde_json::json!({ "addons": all })
 }
 
 /// The add-on a mod came from, if it came from one: its folder's marker, or the catalog
@@ -66,9 +81,9 @@ pub fn for_mod(mod_name: &str) -> Option<Grant> {
 }
 
 /// Where no add-on writes, whatever it was given: the mods themselves, the add-ons and their
-/// catalog, and settings.json (which holds what each add-on may do).
+/// catalogs, and settings.json (which holds what each add-on may do).
 pub fn never_written(app: &Path) -> Vec<PathBuf> {
-    vec![app.join("mods"), app.join("addons"), app.join("settings.json"), app.join("keys.json")]
+    vec![app.join("mods"), app.join("addons"), app.join("gallery"), app.join("settings.json"), app.join("keys.json")]
 }
 
 fn resolve(id: &str, catalog: &Value, settings: &Value) -> Grant {
@@ -123,6 +138,22 @@ mod tests {
     }
 
     #[test]
+    fn gallery_addons_get_what_their_own_entry_declares() {
+        let shipped = json!({ "addons": [{ "id": "a", "mods": ["a"], "permissions": [] }] });
+        let installed = json!({ "addons": [
+            { "id": "a", "mods": ["a"], "permissions": ["exec"] },
+            { "id": "gh-b", "mods": ["b"], "permissions": ["network"] },
+            { "id": "gh-c", "mods": ["c"] },
+        ] });
+        let all = both(shipped, installed);
+        assert_eq!(resolve("a", &all, &json!({})), Grant::default(), "a shipped add-on keeps its own entry");
+        assert_eq!(resolve("gh-b", &all, &json!({})), Grant { network: true, ..Default::default() });
+        assert_eq!(resolve("gh-c", &all, &json!({})), Grant::default());
+        assert_eq!(listed_in(&all, "b").as_deref(), Some("gh-b"));
+        assert_eq!(both(Value::Null, Value::Null), json!({ "addons": [] }));
+    }
+
+    #[test]
     fn the_catalog_says_which_mods_are_addons() {
         let catalog = json!({ "addons": [{ "id": "pack", "mods": ["pack-a", "pack-b"] }] });
         assert_eq!(listed_in(&catalog, "pack-b").as_deref(), Some("pack"));
@@ -132,7 +163,9 @@ mod tests {
     /// scripts/addon_permissions.py writes these from each add-on's code; --check keeps them true.
     #[test]
     fn every_shipped_addon_declares_what_it_may_do() {
-        let catalog: Value = serde_json::from_str(include_str!("../../config/addons/catalog.json")).unwrap();
+        // The catalog lives beside the app in the Zendr repository; a checkout of the app alone has none.
+        let Ok(text) = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/addons/catalog.json")) else { return };
+        let catalog: Value = serde_json::from_str(&text).unwrap();
         let known = ["exec", "network", "read", "write", "terminals"];
         for a in catalog["addons"].as_array().unwrap() {
             let list = a["permissions"].as_array().unwrap_or_else(|| panic!("{} has no permissions", a["id"]));
