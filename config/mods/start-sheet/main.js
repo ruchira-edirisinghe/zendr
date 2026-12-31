@@ -14,13 +14,22 @@ const KNOWN = "new-menu.agents"; // what each machine last answered, shared with
 export default class StartSheet extends View {
   init(_props, cx) {
     this.folded = false; // by the room there is
-    this.team = false; // whether TeamClaude is on this computer
-    exec(window()?.platform === "windows" ? "where" : "which", ["tclaude"], { timeout: 8000 }).then((r) => { this.team = r.code === 0; cx.notify(); }, () => {});
+    this.team = localStorage.getItem("sheet.team") === "1"; // whether TeamClaude is on this computer
+    this.findTeam(cx);
     this.pick = localStorage.getItem("sheet.pick"); // "terminal" or an agent's key
     this.where = undefined;
     this.asked = null; // the height last asked for
     this.look(cx);
     cx.timer.every(120000, (cx) => this.look(cx));
+  }
+
+  // While everything starts at once this can run out of time: it asks again, not never.
+  findTeam(cx, tries = 5) {
+    exec(window()?.platform === "windows" ? "where" : "which", ["tclaude"], { timeout: 8000 }).then((r) => {
+      this.team = r.code === 0;
+      localStorage.setItem("sheet.team", this.team ? "1" : "0");
+      cx.notify();
+    }, () => { if (tries > 1) cx.timer.after(6000, (cx) => this.findTeam(cx, tries - 1)); });
   }
 
   machine() { return spaces().find((s) => s.active)?.machine ?? null; }
