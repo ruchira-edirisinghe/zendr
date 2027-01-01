@@ -256,9 +256,10 @@ export default class Tabs extends View {
     for (const a of list) {
       if (a.status === before.get(a.address) || (a.status !== "blocked" && a.status !== "done")) continue;
       if (prefs()[a.status]?.inbox === false) continue;
+      // Its pop-up may have been noted first: one of them is enough.
       log = [{ id: `${Date.now()}-${seq++}`, at: Date.now(), kind: "agent", space: a.space, space_name: a.space_name, tab: a.tab,
         terminal: a.address, app: a.app, status: a.status, title: a.status === "blocked" ? "Needs you" : "Finished",
-        body: (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim(), read: Boolean(a.focused) }, ...log].slice(0, keep());
+        body: (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim(), read: Boolean(a.focused) }, ...log.filter((e) => !(e.kind === "toast" && e.terminal === a.address && Date.now() - e.at < 10000))].slice(0, keep());
       changed = true;
     }
     // Looking at the agent reads its notifications too (Settings → Notifications).
