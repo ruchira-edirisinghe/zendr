@@ -4,7 +4,7 @@
 // (a mod can't import another's files).
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
-import { hc, shared } from "herdr";
+import { exec, hc, home, sessionBridgeDir, setShared, shared, window, writeTextFile } from "herdr";
 
 // Corners: a card, a control inside one, a small mark.
 export const CARD = 14, CONTROL = 10, MARK = 8;
@@ -241,4 +241,39 @@ export function claudeArgv(argv, { machine = null } = {}) {
   const { team, skip } = claudeLaunch();
   // TeamClaude is this computer's: another machine starts plain Claude Code.
   return [team && !machine ? "tclaude" : argv[0], ...argv.slice(1), ...(skip && !argv.includes("--dangerously-skip-permissions") ? ["--dangerously-skip-permissions"] : [])];
+}
+
+// ---- the session bridge's folder (mods/review-tabs/chat.js reads it, the Hub writes to it)
+const slashed = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+export const bridgeRoot = () => slashed(sessionBridgeDir());
+// Who the person at the keyboard (or the phone) is on the bridge.
+export const ME = { id: "hub", name: "user", role: "human" };
+
+export async function listDir(path) {
+  const r = window()?.platform === "windows"
+    ? await exec("cmd", ["/d", "/c", "dir", "/b", path.replace(/\//g, "\\")], { timeout: 5000 }).catch(() => null)
+    : await exec("ls", ["-1", path], { timeout: 5000 }).catch(() => null);
+  return r?.code === 0 ? r.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
+}
+
+async function makeDir(path) {
+  if (window()?.platform === "windows") await exec("cmd", ["/d", "/c", "mkdir", path.replace(/\//g, "\\")], { timeout: 5000 }).catch(() => null);
+  else await exec("mkdir", ["-p", path], { timeout: 5000 }).catch(() => null);
+}
+
+// Writes a message into each one's inbox, as the bridge itself queues one, and a record of it,
+// which the chat shows.
+export async function bridgeSend(names, body, kind = "message") {
+  const dir = bridgeRoot(), at = Date.now(), newId = () => `${Date.now()}-${Math.floor(Math.random() * 36 ** 6).toString(36).padStart(6, "0")}`;
+  for (const name of names) {
+    if (!/^[\w.-]+$/.test(name)) throw new Error(`"${name}" isn't a name on the bridge`);
+    const message = { id: newId(), kind, from: { ...ME, cwd: slashed(home()) }, to: name, body, createdAt: at };
+    await makeDir(`${dir}/inbox/${name}`);
+    await writeTextFile(`${dir}/inbox/${name}/${message.id}.json`, JSON.stringify(message), null);
+  }
+  const flat = body.replace(/\s+/g, " ").trim(), event = { v: 1, id: newId(), at, kind, from: { id: ME.id, name: ME.name }, to: names, preview: flat.length <= 80 ? flat : `${flat.slice(0, 79)}…` };
+  const entry = { id: event.id, at, kind, from: ME.name, session: ME.id, to: names, text: body };
+  setShared("bridge.chat", [...(shared("bridge.chat") ?? []), entry].slice(-120));
+  await makeDir(`${dir}/events`);
+  await writeTextFile(`${dir}/events/${event.id}.json`, JSON.stringify(event), null).catch(() => null);
 }

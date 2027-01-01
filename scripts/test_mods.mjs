@@ -4,13 +4,14 @@ import { register } from "node:module";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
-const NAMES = ["agents", "hc", "notify", "panes", "shared", "setShared", "readTextFile", "appHome", "claudeHome", "exec", "home", "run", "sessionBridgeDir", "spaces", "window"];
+const NAMES = ["agents", "hc", "notify", "panes", "shared", "setShared", "readTextFile", "writeTextFile", "watchFolder", "appHome", "claudeHome", "exec", "home", "run", "sessionBridgeDir", "spaces", "window"];
 const stub = `data:text/javascript,${encodeURIComponent(NAMES.map((n) => `export const ${n} = (...a) => globalThis.herdr.${n}(...a);`).join("\n"))}`;
 const drawing = "data:text/javascript,export const div = null, svg = null, image = null, v_flex = null, h_flex = null, Input = null;";
 register(`data:text/javascript,${encodeURIComponent(`export async function resolve(s, c, next) { return s === "herdr" ? { url: ${JSON.stringify(stub)}, shortCircuit: true } : s.startsWith("gpui") ? { url: ${JSON.stringify(drawing)}, shortCircuit: true } : next(s, c); }
 export async function load(u, c, next) { return u.includes("/config/mods/") ? next(u, { ...c, format: "module" }) : next(u, c); }`)}`);
 const { Queue } = await import("../config/mods/review-tabs/queue.js");
 const { bridgePlugin, line } = await import("../config/mods/review-tabs/coordinator.js");
+const { Chat, entry, whole } = await import("../config/mods/review-tabs/chat.js");
 const ui = await import("../config/mods/hub/ui.js");
 const { readTasks, vscodeTasks, makeTargets, plain } = await import("../config/mods/commands/tasks.js");
 
@@ -167,4 +168,29 @@ test("the coordinator runs the way it was set up, and brings the bridge where it
   const text = line({ team: true, skip: true }, "/p/bridge");
   assert.match(text, / 'tclaude' '--dangerously-skip-permissions' '--plugin-dir' '\/p\/bridge' /);
   assert.match(line({ team: false, skip: false }), / 'claude' '--append-system-prompt' /);
+});
+
+test("the bridge's records become one chat, each message once and in order", async () => {
+  const record = (id, at, text, more = {}) => JSON.stringify({ id, at, kind: "message", from: { id: "s", name: "builder" }, to: ["tester"], preview: text, ...more });
+  const there = { "/b/events/2-b.json": record("2-b", 2, "Second"), "/b/events/1-a.json": record("1-a", 1, "First"), "/b/events/3-c.json": "{ half" };
+  files(there);
+  Object.assign(herdr, { sessionBridgeDir: () => "/b", window: () => ({ platform: "linux" }) });
+  const c = new Chat();
+  await c.take(Object.keys(there));
+  assert.deepEqual(state["bridge.chat"].map((m) => [m.from, m.to[0], m.text]), [["builder", "tester", "First"], ["builder", "tester", "Second"]]);
+  await c.take(Object.keys(there));
+  assert.equal(state["bridge.chat"].length, 2);
+  // One half written is read once it's whole.
+  there["/b/events/3-c.json"] = record("3-c", 3, "Third");
+  await c.take(["/b/events/3-c.json"]);
+  assert.equal(state["bridge.chat"].at(-1).text, "Third");
+});
+
+test("a long message's whole text comes from the call that sent it", () => {
+  const m = entry({ id: "1", at: 1, from: { id: "s", name: "builder" }, to: ["tester"], preview: "Cart totals are done. All…" });
+  assert.equal(m.cut, true);
+  const call = (name, input) => JSON.stringify({ message: { content: [{ type: "tool_use", name, input }] } });
+  assert.equal(whole(m, ["not json", call("mcp__session-bridge__bridge_send", { to: "x", body: "Something else" }), call("mcp__session-bridge__bridge_send", { to: "tester", body: "Cart totals are done.\nAll 32 tests pass." })]), "Cart totals are done.\nAll 32 tests pass.");
+  assert.equal(whole(m, []), null);
+  assert.equal(entry({ id: "2", from: {}, preview: "" }), null);
 });

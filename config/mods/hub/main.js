@@ -2,21 +2,14 @@
 // messages between them (Claude Code's session-bridge mod), and a box to message any of
 // them as you. A right-side panel of the main-review layout.
 //
-// Sessions find each other through the session-bridge folder (`sessionBridgeDir()`:
-// $CLAUDE_SESSION_BRIDGE_DIR, else session-bridge in $CLAUDE_CONFIG_DIR or ~/.claude; see the session-bridge
-// README): sessions/<id>.json per live session, inbox/<name>/<id>.json for messages,
-// events/<id>.json per sent message. The hub reads those, and sends by writing a message
-// into a session's inbox, which its bridge picks up within 2 seconds.
+// Who is on the bridge and what they said comes from review-tabs (chat.js), which reads the
+// bridge's folder for the hub and the phone. The hub sends by writing a message into a
+// session's inbox (ui.js bridgeSend), which its bridge picks up within 2 seconds.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState } from "gpui-base";
-import { agents, terminals, run, home, sessionBridgeDir, exec, readTextFile, writeTextFile, appHome, panes, spaces, setShared, theme, shared, window, openOverlay, hc } from "herdr";
-import { hue, shellTitle, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, section, sheet, boneRows, empty, count, arrive, replyChips, toggle, repliesOf, giveAnswer, replyTone } from "./ui.js";
+import { v_flex, h_flex, InputState, ScrollHandle } from "gpui-base";
+import { agents, terminals, run, readTextFile, writeTextFile, appHome, panes, spaces, setShared, theme, shared, window, openOverlay, hc } from "herdr";
+import { textTabs, hue, shellTitle, feature, row, tile, pic, chips, state, well, primary, outline, iconButton, panelHead, sheet, boneRows, empty, arrive, replyChips, toggle, repliesOf, giveAnswer, replyTone, bridgeSend, ME } from "./ui.js";
 
-// Who the hub sends as: the person at the keyboard.
-const ME = { id: "hub", name: "user", role: "human" };
-const mine = (from) => from?.id === ME.id || from?.name === ME.name;
-const STALE_MS = 30000;
-const FEED_MAX = 150;
 const COORDINATOR = "coordinator";
 
 // A session's colour (mods/session-color): its own, else its space's.
@@ -26,87 +19,39 @@ function sessionColor(address, space) {
 }
 
 const slash = (p) => (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
-const root = () => slash(sessionBridgeDir());
-const windows = () => window()?.platform === "windows";
-const newId = () => `${Date.now()}-${Math.floor(Math.random() * 36 ** 6).toString(36).padStart(6, "0")}`;
 const isCoordinator = (p) => p?.role === COORDINATOR || p?.name === COORDINATOR;
 
-function ago(at) {
-  const s = Math.max(0, Math.round((Date.now() - at) / 1000));
-  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+// A WhatsApp look for what they say to each other: yours and the coordinator's on the right in
+// green, everyone else's on the left, on a ground of their own.
+const CHAT = { dark: { ground: "#0b141a", mine: "#005c4b", theirs: "#202c33", ink: "#e9edef", soft: "#a3b3bb", day: "#182229" }, light: { ground: "#efeae2", mine: "#d9fdd3", theirs: "#ffffff", ink: "#111b21", soft: "#5d6b73", day: "#ffffff" } };
+const KINDS = { question: "Question", "review-request": "Review request", status: "Status", handoff: "Handoff", reply: "Reply" };
+const NAME_HUES = { dark: ["#53bdeb", "#e5a36f", "#c49bf2", "#f093b4", "#7fd68c", "#e6c35c"], light: ["#02719c", "#a5501a", "#7340b8", "#b02a5f", "#1d7a37", "#7f6000"] };
+const nameHue = (name, dark) => { let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return NAME_HUES[dark ? "dark" : "light"][h % 6]; };
+const clock = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+function day(at) {
+  const d = new Date(at), now = new Date(), days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : `${d.getDate()} ${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.getMonth()]}`;
 }
-
-async function listDir(path) {
-  const r = windows()
-    ? await exec("cmd", ["/d", "/c", "dir", "/b", path.replace(/\//g, "\\")], { timeout: 5000 }).catch(() => null)
-    : await exec("ls", ["-1", path], { timeout: 5000 }).catch(() => null);
-  return r?.code === 0 ? r.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
-}
-
-async function makeDir(path) {
-  if (windows()) await exec("cmd", ["/d", "/c", "mkdir", path.replace(/\//g, "\\")], { timeout: 5000 }).catch(() => null);
-  else await exec("mkdir", ["-p", path], { timeout: 5000 }).catch(() => null);
-}
+const light = (t) => { const n = parseInt(String(t.chrome ?? t.background).slice(1, 7), 16); return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 140; };
 
 export default class Hub extends View {
   init(_props, cx) {
-    this.peers = [];
-    this.bridge = null; // false: no session-bridge folder (the mod isn't installed)
-    try { this.feed = JSON.parse(localStorage.getItem("feed") ?? "[]"); } catch { this.feed = []; }
-    if (!Array.isArray(this.feed)) this.feed = [];
+    this.view = "agents"; // or "chat"
+    this.who = null; // whose chat: everyone's
+    this.scroll = ScrollHandle.new();
+    this.later = (ms, fn) => cx.timer.after(ms, (cx) => { fn(); cx.notify(); }); // once it has been laid out
     this.to = COORDINATOR;
     this.error = null;
     this.input = InputState.new({ placeholder: "Message the coordinator…" });
     this.input.on("submit", (_e, cx) => this.send(cx));
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
-    this.refresh(cx);
-    cx.timer.every(2500, cx => { if (window()?.visible !== false) this.refresh(cx); });
-    cx.timer.every(30000, cx => cx.notify()); // "5m" keeps moving.
   }
 
-  // Reads the live sessions and any new sent-message records.
-  async refresh(cx) {
-    if (this.busy) return;
-    this.busy = true;
-    try {
-      const dir = root();
-      const sessions = await listDir(`${dir}/sessions`);
-      const peers = [];
-      for (const name of sessions.filter(n => n.endsWith(".json"))) {
-        try { const p = JSON.parse(await readTextFile(`${dir}/sessions/${name}`) ?? "null"); if (p?.name) peers.push(p); } catch {}
-      }
-      const now = Date.now();
-      const live = peers.filter(p => now - (p.updatedAt ?? 0) < STALE_MS).sort((a, b) => a.name.localeCompare(b.name));
-      const known = new Set(this.feed.map(e => e.id));
-      let added = 0;
-      for (const name of (await listDir(`${dir}/events`)).filter(n => n.endsWith(".json") && !known.has(n.slice(0, -5)))) {
-        try { const e = JSON.parse(await readTextFile(`${dir}/events/${name}`) ?? "null"); if (e?.id && !known.has(e.id)) { this.feed.push(e); added++; } } catch {}
-      }
-      if (added) {
-        this.feed.sort((a, b) => a.at - b.at);
-        this.feed = this.feed.slice(-FEED_MAX);
-        try { localStorage.setItem("feed", JSON.stringify(this.feed)); } catch {}
-      }
-      const bridge = sessions.length > 0 || (await readTextFile(`${dir}/.hub`).catch(() => null)) !== null || (await listDir(dir)).length > 0;
-      if (added || bridge !== this.bridge || JSON.stringify(live) !== JSON.stringify(this.peers)) {
-        this.peers = live; this.bridge = bridge; cx.notify();
-      }
-    } finally { this.busy = false; }
-  }
-
-  // Writes a message into each recipient's inbox, as the bridge itself queues one.
-  async deliver(names, body, kind = "message") {
-    const dir = root(), at = Date.now();
-    for (const name of names) {
-      const message = { id: newId(), kind, from: { ...ME, cwd: slash(home()) }, to: name, body, createdAt: at };
-      await makeDir(`${dir}/inbox/${name}`);
-      await writeTextFile(`${dir}/inbox/${name}/${message.id}.json`, JSON.stringify(message), null);
-    }
-    const event = { v: 1, id: newId(), at, kind, from: { id: ME.id, name: ME.name }, to: names, preview: body.replace(/\s+/g, " ").slice(0, 80) };
-    await makeDir(`${dir}/events`);
-    await writeTextFile(`${dir}/events/${event.id}.json`, JSON.stringify(event), null).catch(() => null);
-  }
+  // Who is on the bridge now. `bridge`: false when its mod isn't installed.
+  get peers() { return shared("bridge.peers") ?? []; }
+  get bridge() { return shared("bridge.there") ?? null; }
+  get feed() { return shared("bridge.chat") ?? []; }
 
   async send(cx) {
     const body = this.input.value().trim();
@@ -117,10 +62,10 @@ export default class Hub extends View {
       // A coordinator that isn't on the bridge is told in its terminal.
       const own = this.to === COORDINATOR && !this.peers.some(isCoordinator) ? this.coordinator() : null;
       if (own) { const r = await hc(["send", own, body]); if (r.code !== 0) throw new Error("it's waiting for an answer. Give that first."); }
-      else await this.deliver(names, body);
+      else await bridgeSend(names, body);
       this.input.set_value("");
       this.error = null;
-      await this.refresh(cx);
+      if (!own) { this.view = "chat"; this.who = this.who && names.includes(this.who) ? this.who : null; }
     } catch (e) { this.error = `Couldn't send: ${e}`; }
     cx.notify();
   }
@@ -237,7 +182,7 @@ export default class Hub extends View {
   // bridge sessions that run outside Zendr.
   people() {
     const list = agents(), summaries = shared("agents.summaries") ?? {};
-    const byTerminal = new Map(this.peers.filter(p => p.zendr?.terminal).map(p => [p.zendr.terminal, p]));
+    const byTerminal = new Map(this.peers.filter(p => p.terminal).map(p => [p.terminal, p]));
     // A session goes by the name its tab was given, when its program hasn't said what it's on.
     const tabs = new Map(spaces().flatMap(s => s.tabs ?? []).map(tab => [tab.id, tab])), tabOf = new Map(panes().map(p => [p.terminal, tabs.get(p.tab)]));
     const rows = list.map(a => {
@@ -288,6 +233,44 @@ export default class Hub extends View {
     this.input.focus?.();
   }
 
+  // What came since you last looked at the chat.
+  unread() { const at = shared("hub.read") ?? 0; return this.view === "chat" ? 0 : this.feed.filter((m) => m.at > at && m.from !== ME.name).length; }
+  look() { this.bottom = null; setShared("hub.read", Date.now()); }
+
+  // What they say to each other, like a chat: yours and the coordinator's on the right, the
+  // others' on the left. Whose: everyone's, or one session's.
+  chat(t) {
+    const dark = !light(t), c = CHAT[dark ? "dark" : "light"], feed = this.feed;
+    const names = [...new Set(feed.flatMap((m) => [m.from, ...m.to]))].filter((n) => n !== ME.name);
+    if (this.who && !names.includes(this.who)) this.who = null;
+    const list = feed.filter((m) => !this.who || m.from === this.who || m.to.includes(this.who)).slice(-80);
+    const last = `${this.who ?? ""}:${list.at(-1)?.id ?? ""}:${list.at(-1)?.text.length ?? 0}`;
+    if (this.bottom !== last) { this.bottom = last; const end = list.length - 1; if (end >= 0) { this.scroll.scroll_to_item(end); this.later?.(60, () => this.scroll.scroll_to_item(end)); } if (list.length && (shared("hub.read") ?? 0) < list.at(-1).at) setShared("hub.read", Date.now()); }
+    const pick = (id, label, hue) => h_flex().id(`hub-who-${id ?? "all"}`).role("button").h(30).px(11).gap(7).flex_none().items_center().rounded(15).cursor_pointer().text_size(12.5).font_semibold()
+      .bg(this.who === id ? c.mine : c.day).text_color(this.who === id ? c.ink : c.soft).when(this.who !== id, (el) => el.hover((s) => s.bg(c.theirs)))
+      .on_click((_e, cx) => { this.who = id; this.target(id ?? COORDINATOR); cx.notify(); })
+      .when(Boolean(hue), (el) => el.child(div().size(8).rounded(4).flex_none().bg(hue))).child(label);
+    const bubble = (m, i) => {
+      const before = list[i - 1], right = m.from === ME.name || m.from === COORDINATOR, first = !before || before.from !== m.from || before.to.join() !== m.to.join() || day(before.at) !== day(m.at), hue = nameHue(m.from, dark);
+      return v_flex().id(`hub-m-${m.id}`).w_full().flex_none().when(right, (el) => el.items_end()).when(!right, (el) => el.items_start()).mt(first ? 8 : 2).pb(i === list.length - 1 ? 12 : 0)
+        .when(!before || day(before.at) !== day(m.at), (el) => el.child(h_flex().w_full().justify_center().py(8).child(div().px(11).py(5).rounded(8).bg(c.day).text_size(11.5).font_semibold().text_color(c.soft).child(day(m.at)))))
+        .child(v_flex().max_w("88%").min_w(96).px(10).pt(7).pb(6).gap(3).rounded(10).when(first && right, (el) => el.rounded_tr(2)).when(first && !right, (el) => el.rounded_tl(2)).bg(right ? c.mine : c.theirs)
+          .when(first, (el) => el.child(h_flex().gap(5).min_w(0).items_center().text_size(12).font_semibold()
+            .child(div().flex_none().text_color(hue).child(m.from === ME.name ? "You" : m.from))
+            .child(div().min_w(0).truncate().font_normal().text_color(c.soft).child(`to ${m.to.map((n) => (n === ME.name ? "you" : n)).join(", ")}`))))
+          .when(Boolean(KINDS[m.kind]), (el) => el.child(h_flex().child(div().px(7).py(2).rounded(6).bg(hue + "2b").text_size(11).font_semibold().text_color(hue).child(KINDS[m.kind]))))
+          .children(m.text.split(/\n{2,}/).filter((p) => p.trim()).map((p) => div().w_full().min_w(0).text_size(13).line_height("18px").text_color(c.ink).child(p.trim())))
+          .child(h_flex().w_full().justify_end().text_size(10.5).text_color(c.soft).child(clock(m.at))));
+    };
+    return v_flex().flex_1().min_h(0).mx(4).mb(10).rounded(16).overflow_hidden().bg(c.ground)
+      .when(names.length > 1, (el) => el.child(h_flex().id("hub-whos").flex_none().w_full().overflow_x_scroll().px(10).pt(10).pb(6).gap(6).child(pick(null, "Everyone")).children(names.map((n) => pick(n, n, nameHue(n, dark))))))
+      .when(!list.length, (el) => el.child(v_flex().flex_1().items_center().justify_center().gap(8).px(26)
+        .child(svg("mods/hub/chat.svg").size(30).text_color(c.soft))
+        .child(div().text_size(14).font_semibold().text_color(c.ink).child("No messages yet"))
+        .child(div().text_center().text_size(12.5).line_height("18px").text_color(c.soft).child("What your sessions say to each other shows up here, like a chat. Write below to join in."))))
+      .when(list.length > 0, (el) => el.child(v_flex().id("hub-chat").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.scroll).px(10).pt(2).children(list.map(bubble))));
+  }
+
   render(cx) {
     const t = theme();
     const rows = this.people();
@@ -300,41 +283,34 @@ export default class Hub extends View {
       ...(names.length > 1 ? [{ id: "*", label: "Everyone", tip: "Send to every session on the bridge" }] : [])];
     if (!to.some(o => o.id === this.to)) to.splice(1, 1, { id: this.to, label: this.to, tip: `Send to ${this.to}` });
 
+    const talking = this.view === "chat" && !this.changing && Boolean(shared("coordinator.launch")) && !(lead && (lead.status === "blocked" || (lead.address && (shared("agents.asks") ?? {})[lead.address]?.login)));
     return v_flex().id("hub").size_full().min_h(0).text_color(t.foreground).text_size(13)
       .child(panelHead(t, "Hub", `${rows.length} agent${rows.length === 1 ? "" : "s"}, ${onBridge} on the bridge`,
         [iconButton(t, "hub-close", "mods/workspace-chrome/x.svg", "Close", () => run("layout.hide", { id: "side" }))]))
-      // Outside what scrolls: always in sight.
+      // Outside what scrolls: always in sight. The chat takes its room, unless it needs you.
       .child(div().flex_none().px(4).pb(10)
-        .child(this.changing || (!shared("coordinator.launch") && (lead?.address || (shared("zendr.features") ?? {}).coordinator_always === true)) ? this.setup(t) : lead ? this.lead(t, lead) : row(t, "hub-none").p(14).gap(12)
+        .when(!talking, (el) => el.child(this.changing || (!shared("coordinator.launch") && (lead?.address || (shared("zendr.features") ?? {}).coordinator_always === true)) ? this.setup(t) : lead ? this.lead(t, lead) : row(t, "hub-none").p(14).gap(12)
           .child(h_flex().gap(11).items_center().child(tile(t, svg("mods/hub/crown.svg").size(19).text_color(t.foreground), 38, t.canvas))
             .child(div().flex_1().text_size(14).font_semibold().child("No coordinator yet")))
           .child(div().text_size(12.5).line_height("18px").text_color(t.muted).child(this.bridge === false
             ? "Install the session-bridge mod in Claude Code first. Then a coordinator can plan work and message your other agents."
             : "A Claude Code session that plans the work and messages your other agents."))
-          .child(outline(t, "hub-start", "Start coordinator", () => { this.to = COORDINATOR; if (shared("coordinator.launch")) run("review-tabs.coordinator"); else this.changing = true; }, { icon: "mods/hub/crown.svg", tip: "Start Claude Code as the coordinator. It shows up here" }))))
-      .child(v_flex().id("hub-body").flex_1().min_h(0).overflow_y_scroll().px(4).pb(12)
+          .child(outline(t, "hub-start", "Start coordinator", () => { this.to = COORDINATOR; if (shared("coordinator.launch")) run("review-tabs.coordinator"); else this.changing = true; }, { icon: "mods/hub/crown.svg", tip: "Start Claude Code as the coordinator. It shows up here" })))))
+      .child(div().flex_none().px(8).pb(10).child(textTabs(t, "hub-view", [{ id: "agents", label: "Agents", count: others.length || null }, { id: "chat", label: "Chat", count: this.unread() || null }], this.view, (id) => { this.view = id; if (id === "chat") this.look(); }, 17, 16)))
+      .when(this.view === "chat", (el) => el.child(this.chat(t)))
+      .when(this.view !== "chat", (el) => el.child(v_flex().id("hub-body").flex_1().min_h(0).overflow_y_scroll().px(4).pb(12)
         .child(h_flex().px(4).pt(2).gap(12).items_center()
           .child(v_flex().flex_1().min_w(0).gap(1).child(div().text_size(13).font_semibold().child("Always on")).child(div().text_size(12).line_height("16px").text_color(t.muted).child("Starts with Zendr and works from here.")))
           .child(toggle(t, "hub-always", (shared("zendr.features") ?? {}).coordinator_always === true, (on, cx) => { this.keepOn(on, cx); })))
-        .child(section(t, "Agents", others.length ? count(t, others.length) : null))
+        .child(div().h(14).flex_none())
         .when(this.bridge === null && !others.length, el => el.child(boneRows(t, "hub-loading", 3)))
         .when(this.bridge !== null && !others.length, el => el.child(empty(t, "mods/hub/users.svg", "No agents running", "Start one from the sheet at the bottom left.")))
-        .child(v_flex().gap(8).children(others.map((r, i) => this.card(t, r, i + 1))))
-        .child(section(t, "Messages"))
-        .when(!this.feed.length, el => el.child(div().px(4).text_size(12.5).text_color(t.dim).child("What sessions say to each other shows up here.")))
-        .children(this.feed.slice(-40).map(e => v_flex().w_full().flex_none().px(8).py(8).gap(3).rounded(10).hover(s => s.bg(t.hover))
-          .child(h_flex().gap(6).items_center().text_size(12)
-            .child(div().font_semibold().text_color(mine(e.from) ? t.accent : t.foreground).child(mine(e.from) ? "You" : e.from?.name ?? "?"))
-            .child(div().text_color(t.dim).child("to"))
-            .child(div().min_w(0).truncate().text_color(t.muted).child((e.to ?? []).join(", ")))
-            .child(div().flex_1())
-            .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(e.at))))
-          .child(div().truncate().text_size(12.5).text_color(t.foreground).child(e.preview ?? "")))))
+        .child(v_flex().gap(8).children(others.map((r, i) => this.card(t, r, i + 1))))))
       // Write to them.
       .child(div().flex_none().px(2).pb(2).child(sheet(t, "hub-write").border_2().border_color(this.typing ? t.accent : t.accent + "99").bg(t.accent + "1c")
-        .child(h_flex().gap(9).items_center().child(svg(this.to === COORDINATOR ? "mods/hub/crown.svg" : "mods/hub/send.svg").size(17).text_color(t.accent))
-          .child(div().flex_1().min_w(0).truncate().text_size(15).font_bold().child(`Message ${this.to === "*" ? "everyone" : this.to === COORDINATOR ? "the coordinator" : this.to}`)))
-        .when(to.length > 1, el => el.child(chips(t, "hub-to", to, this.to, (id) => this.target(id), 32)))
+        .when(this.view !== "chat", (el) => el.child(h_flex().gap(9).items_center().child(svg(this.to === COORDINATOR ? "mods/hub/crown.svg" : "mods/hub/send.svg").size(17).text_color(t.accent))
+          .child(div().flex_1().min_w(0).truncate().text_size(15).font_bold().child(`Message ${this.to === "*" ? "everyone" : this.to === COORDINATOR ? "the coordinator" : this.to}`))))
+        .when(to.length > 1 && this.view !== "chat", el => el.child(chips(t, "hub-to", to, this.to, (id) => this.target(id), 32)))
         .child(h_flex().gap(8).items_center()
           .child(div().flex_1().min_w(0).child(well(t, "hub-input", this.input, { icon: null, focused: true, height: 46, size: 14 })))
           .child(h_flex().id("hub-send").role("button").h(46).px(18).flex_none().items_center().justify_center().rounded(10).bg(t.accent).cursor_pointer().hover(s => s.opacity(0.88)).text_size(14).font_semibold().text_color("#ffffff")
