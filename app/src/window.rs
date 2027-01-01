@@ -2075,6 +2075,33 @@ impl AppWindow {
         }
     }
 
+    /// A terminal as a phone has it open: its screen, laid out in the phone's size when it names
+    /// one (`cols`, `rows`), and the wheel of a program that scrolls itself.
+    fn phone_terminal(&self, what: &str, cmd: &Value, window: &Window, cx: &mut Context<Self>) -> Result<Value, String> {
+        let address = Self::owned(cmd, "terminal").ok_or("no terminal named")?;
+        let view = self.shown_terminal_view(&address, window, cx)?;
+        let n = |k: &str| cmd.get(k).and_then(Value::as_i64);
+        if what == "wheel" {
+            view.update(cx, |v, cx| v.phone_wheel(n("steps").map(|s| s.clamp(-400, 400) as i32), cx));
+            return Ok(json!({ "ok": true }));
+        }
+        if cmd["left"] == json!(true) {
+            view.update(cx, |v, cx| v.phone_left(cx));
+            return Ok(json!({ "ok": true }));
+        }
+        let fit = match (n("cols"), n("rows")) {
+            (Some(cols), Some(rows)) => view.update(cx, |v, cx| v.phone_fit(cols.clamp(0, 999) as u16, rows.clamp(0, 999) as u16, cmd["claim"] == json!(true), cx)),
+            _ => {
+                view.update(cx, |v, _| v.phone_reads());
+                false
+            }
+        };
+        let mut screen = screen_of(&view, &address, n("lines").unwrap_or(300).clamp(1, crate::phone::LINES as i64) as usize, cx)?;
+        screen["fit"] = json!(fit);
+        screen["full"] = json!(view.read(cx).scrolls_itself());
+        Ok(screen)
+    }
+
     fn scroll_terminal(&self, args: &Value, window: &Window, cx: &mut Context<Self>) -> Result<(), String> {
         let target = scroll_target(args)?;
 
@@ -3877,18 +3904,8 @@ impl AppWindow {
             "terminal.screen" => {
                 let Some(address) = Self::owned(a, "terminal") else { return self.fail("terminal.screen needs a terminal") };
                 let lines = a.get("lines").and_then(Value::as_u64).unwrap_or(300).clamp(1, 2000) as usize;
-                let screen = self.shown_terminal_view(&address, window, cx).and_then(|view| {
-                    view.read(cx).styled_screen(lines).ok_or_else(|| format!("couldn't read terminal {address:?}'s screen"))
-                });
-                match screen {
-                    Ok((text, cols, rows)) => {
-                        let theme = crate::vt::theme();
-                        let hex = |c: crate::vt::Rgb| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
-                        let palette = json!({ "fg": hex(theme.fg), "bg": hex(theme.bg), "ansi": theme.palette16.iter().map(|c| hex(*c)).collect::<Vec<_>>() });
-                        self.answer(Ok(json!({ "text": text, "cols": cols, "rows": rows, "palette": palette })));
-                    }
-                    Err(error) => self.answer(Err(error)),
-                }
+                let screen = self.shown_terminal_view(&address, window, cx).and_then(|view| screen_of(&view, &address, lines, cx));
+                self.answer(screen);
                 return;
             }
             "terminal.select_all" => {
@@ -4821,6 +4838,10 @@ impl AppWindow {
         if let Some(what) = cmd.get("phone").and_then(Value::as_str) {
             let done = match what {
                 "desk" => Ok(crate::phone::desk(self.world())),
+                "screen" | "wheel" => self.phone_terminal(what, &cmd, window, cx),
+                "answer" => crate::phone::answer(&cmd),
+                "chat" => Ok(crate::phone::chat()),
+                "say" => crate::phone::say(&cmd),
                 "start" => crate::phone::start(&cmd).map(|args| self.run_as("tab.new", args, false, window, cx)),
                 _ => crate::phone::change(&cmd, crate::model::now_ms()),
             };
@@ -6273,6 +6294,15 @@ fn run_following_folder(mut folder: String, follow: bool, on: Option<&str>, mut 
         result => result?,
     };
     Ok((address, folder))
+}
+
+/// A terminal's last `lines` with the codes that colour them, and the theme's colours.
+fn screen_of(view: &Entity<TerminalView>, address: &str, lines: usize, cx: &App) -> Result<Value, String> {
+    let (text, cols, rows) = view.read(cx).styled_screen(lines).ok_or_else(|| format!("couldn't read terminal {address:?}'s screen"))?;
+    let theme = crate::vt::theme();
+    let hex = |c: crate::vt::Rgb| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+    let palette = json!({ "fg": hex(theme.fg), "bg": hex(theme.bg), "ansi": theme.palette16.iter().map(|c| hex(*c)).collect::<Vec<_>>() });
+    Ok(json!({ "text": text, "cols": cols, "rows": rows, "palette": palette }))
 }
 
 fn new_space_machine(args: &Value, person: bool, model: &Model) -> Option<String> {

@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub const LONGEST: Duration = Duration::from_secs(25);
 const LOOK: Duration = Duration::from_millis(400);
 const INBOX: usize = 60;
+/// The most lines of a terminal a phone gets at once.
+pub const LINES: usize = 10_000;
 const QUEUE: &str = "agent.queue";
 
 /// Theme colours by name, as the phone's own theme uses them.
@@ -48,6 +50,65 @@ fn coordinator(world: &Value) -> Option<String> {
     terminals.find(|t| t["app"].is_string())?["terminal"].as_str().map(str::to_owned)
 }
 
+/// The answers each agent waits for: the numbered ones, and the choices of a question without
+/// numbers ("Trust this folder?", `menu:` and its words), which `answer` gives.
+fn asks(mut numbered: Map<String, Value>, all: &Map<String, Value>) -> Map<String, Value> {
+    for (terminal, ask) in all {
+        if let Some(options) = ask["options"].as_array().filter(|o| !o.is_empty())
+            && numbered.get(terminal).and_then(Value::as_array).is_none_or(Vec::is_empty)
+        {
+            numbered.insert(terminal.clone(), json!(options));
+        }
+    }
+    numbered
+}
+
+/// An answer to a question without numbers: review-tabs moves the mark to it and presses Enter,
+/// once it sees the mark there.
+pub fn answer(cmd: &Value) -> Result<Value, String> {
+    let (terminal, id) = (text(&cmd["terminal"])?, text(&cmd["id"])?);
+    let offered = asks(map("agents.answers"), &map("agents.asks"));
+    if !offered.get(&terminal).and_then(Value::as_array).is_some_and(|o| o.iter().any(|o| o["id"] == json!(id))) {
+        return Err("That question changed. Look at it again.".into());
+    }
+    mods::set_shared("phone.answer".to_owned(), json!({ "terminal": terminal, "id": id }));
+    if mods::send_command("review-tabs", "answer") { Ok(json!({ "ok": true })) } else { Err("Zendr's tabs aren't ready yet. Try again.".into()) }
+}
+
+/// What the sessions say to each other over the session bridge, oldest first (review-tabs keeps it).
+fn said() -> Vec<Value> {
+    match mods::shared("bridge.chat") {
+        Some(Value::Array(all)) => all,
+        _ => Vec::new(),
+    }
+}
+
+/// The whole chat; the desk only says who is there, what came last and when it changed.
+pub fn chat() -> Value {
+    json!({ "messages": said() })
+}
+
+fn bridge() -> Value {
+    let peers: Vec<Value> = match mods::shared("bridge.peers") {
+        Some(Value::Array(all)) => all.iter().map(|p| json!({ "name": p["name"], "role": p["role"], "terminal": p["terminal"] })).collect(),
+        _ => Vec::new(),
+    };
+    let said = said();
+    let last = said.last().map(|m| json!({ "id": m["id"], "at": m["at"], "from": m["from"], "to": m["to"], "text": m["text"].as_str().unwrap_or_default().chars().take(160).collect::<String>() }));
+    json!({ "peers": peers, "last": last, "rev": rev(&Value::Array(said)) })
+}
+
+/// A message from the phone to sessions on the bridge, by name.
+pub fn say(cmd: &Value) -> Result<Value, String> {
+    let here = bridge();
+    let to: Vec<&Value> = cmd["to"].as_array().into_iter().flatten().filter(|n| here["peers"].as_array().is_some_and(|all| all.iter().any(|p| p["name"] == **n))).collect();
+    if to.is_empty() {
+        return Err("That session isn't on the bridge any more.".into());
+    }
+    mods::set_shared("phone.say".to_owned(), json!({ "to": to, "text": text(&cmd["text"])? }));
+    if mods::send_command("review-tabs", "say") { Ok(json!({ "ok": true })) } else { Err("Zendr's tabs aren't ready yet. Try again.".into()) }
+}
+
 /// The desk now. `world`: what `herdr-app ls` answers.
 pub fn desk(world: Value) -> Value {
     let inbox: Vec<Value> = match mods::shared("inbox.log") {
@@ -64,12 +125,13 @@ pub fn desk(world: Value) -> Value {
         "coordinator": { "terminal": coordinator(&world), "space": map("coordinator").get("space"), "always": features.get("coordinator_always") == Some(&json!(true)) },
         "spaces": world["spaces"],
         "colors": { "space": map("space.colors"), "agent": map("agent.colors") },
-        "asks": map("agents.answers"),
+        "asks": asks(map("agents.answers"), &map("agents.asks")),
         "says": map("agents.summaries"),
         "queue": if features.get("queue") == Some(&json!(false)) { Value::Null } else { Value::Object(map(QUEUE)) },
         "launch": map("claude.launch"),
         "agents": agents().iter().map(|a| json!({ "key": a["key"], "name": a["name"] })).collect::<Vec<_>>(),
         "inbox": inbox,
+        "bridge": bridge(),
         "theme": { "dark": settings::get().dark, "colors": COLORS.iter().map(|n| ((*n).to_owned(), json!(hex(n)))).collect::<Map<_, _>>() },
     })
 }
@@ -236,5 +298,33 @@ mod tests {
         assert!(start(&json!({ "agent": "codex" })).is_err());
         assert!(start(&json!({ "agent": "rm" })).is_err());
         assert_eq!(start(&json!({})).unwrap(), json!({ "focus": false }));
+    }
+
+    #[test]
+    fn a_question_without_numbers_gets_its_answers_too() {
+        let menu = json!([{ "id": "menu:Yes, I trust this folder", "label": "Yes", "text": "Yes, I trust this folder" }]);
+        let numbered = json!([{ "id": "1", "label": "Yes" }]);
+        set("agents.answers", json!({ "t1": numbered, "t2": [] }));
+        set("agents.asks", json!({ "t1": { "options": menu }, "t2": { "options": menu }, "t3": { "options": [] } }));
+        let all = asks(map("agents.answers"), &map("agents.asks"));
+        assert_eq!((&all["t1"], &all["t2"], all.get("t3")), (&numbered, &menu, None));
+        // Only what is on offer there can be answered.
+        assert!(answer(&json!({ "terminal": "t2", "id": "menu:No, exit" })).unwrap_err().contains("changed"));
+        assert!(answer(&json!({ "terminal": "t3", "id": "menu:Yes, I trust this folder" })).is_err());
+        assert_eq!(mods::shared("phone.answer"), None);
+    }
+
+    #[test]
+    fn the_chat_says_who_is_there_and_when_it_changed() {
+        set("bridge.peers", json!([{ "id": "x", "name": "planner", "role": "plan", "cwd": "C:/secret", "terminal": "t4" }]));
+        set("bridge.chat", json!([{ "id": "a", "at": 1, "from": "planner", "to": ["builder"], "text": "x".repeat(400) }]));
+        let b = bridge();
+        assert_eq!(b["peers"], json!([{ "name": "planner", "role": "plan", "terminal": "t4" }]));
+        assert_eq!(b["last"]["text"].as_str().unwrap().len(), 160);
+        set("bridge.chat", json!([{ "id": "a", "at": 1, "from": "planner", "to": ["builder"], "text": "whole" }]));
+        assert_ne!(bridge()["rev"], b["rev"], "a text that got whole is news too");
+        assert_eq!(chat()["messages"][0]["text"], json!("whole"));
+        assert!(say(&json!({ "to": ["nobody"], "text": "hi" })).unwrap_err().contains("bridge"));
+        assert!(say(&json!({ "to": ["planner"], "text": " " })).is_err());
     }
 }
