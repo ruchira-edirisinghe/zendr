@@ -104,10 +104,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.ceil
@@ -279,8 +281,8 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
         }
     }
 
-    /** Puts more above what's held: [all] of it, or some. Whether there can be more. */
-    suspend fun earlier(all: Boolean) = reading.withLock {
+    /** Puts more above what's held: [all] of it, or some. In the main thread: it moves the list as answers come. */
+    suspend fun earlier(all: Boolean) = withContext(Dispatchers.Main.immediate) { reading.withLock {
         val h = held ?: return@withLock
         if (topNote != null) return@withLock
         val c = computer() ?: return@withLock
@@ -317,7 +319,7 @@ fun TerminalScreen(store: Store, s: Screen.Terminal, onBack: () -> Unit, onPair:
         } finally {
             loadingEarlier = false
         }
-    }
+    } }
 
     LaunchedEffect(list) {
         snapshotFlow { atBottom }.distinctUntilChanged().collect { bottom -> if (bottom) { if (held != null) release() } else hold() }
