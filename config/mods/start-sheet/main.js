@@ -23,13 +23,14 @@ export default class StartSheet extends View {
     cx.timer.every(120000, (cx) => this.look(cx));
   }
 
-  // While everything starts at once this can run out of time: it asks again, not never.
-  findTeam(cx, tries = 5) {
-    exec(window()?.platform === "windows" ? "where" : "which", ["tclaude"], { timeout: 8000 }).then((r) => {
-      this.team = r.code === 0;
-      localStorage.setItem("sheet.team", this.team ? "1" : "0");
-      cx.notify();
-    }, () => { if (tries > 1) cx.timer.after(6000, (cx) => this.findTeam(cx, tries - 1)); });
+  // While everything starts at once this can fail or run out of time: only several noes are one.
+  async findTeam(cx, tries = 5) {
+    const r = await exec(window()?.platform === "windows" ? "where" : "which", ["tclaude"], { timeout: 8000 }).catch(() => null);
+    if (r?.code !== 0 && tries > 1) { cx.timer.after(4000, (cx) => { this.findTeam(cx, tries - 1); }); return; }
+    this.team = r?.code === 0;
+    localStorage.setItem("sheet.team", this.team ? "1" : "0");
+    setShared("claude.team_here", this.team); // the Hub offers it too
+    cx.notify();
   }
 
   machine() { return spaces().find((s) => s.active)?.machine ?? null; }
