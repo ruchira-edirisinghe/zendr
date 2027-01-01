@@ -21,3 +21,7 @@ The mods in config/ that are clones of Herdr's built-in mods (review-tabs, revie
 review-toast, review-pane, review-spaces, review-agents, review-changes) name the mod and
 version they came from in their mod.json (cloned_from), and stay under the Apache
 License 2.0.
+
+The Android app's icons are Lucide's (https://lucide.dev, ISC License; parts from Feather,
+MIT License), as packed by Composables Icons (com.composables:icons-lucide-android, MIT
+License, https://github.com/composablehorizons/compose-icons).

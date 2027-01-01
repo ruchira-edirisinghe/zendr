@@ -190,7 +190,9 @@ Running several agents on one job? The **Hub** drawer shows them together, with 
 
 The coordinator is a Claude Code session that plans the work and hands parts of it to the others over the **[session bridge](https://github.com/iddhi-sulakshana/claude-mods/tree/main/claude-session-bridge)**. **Start coordinator** opens one with its brief. Turn on **Always on** and it starts with Zendr and works from the hub.
 
-Below the coordinator are every agent's card and the **messages between sessions**. At the bottom is a box for **you** to message the coordinator, one agent or everyone.
+Below the coordinator are two tabs. **Agents** has every agent's card. **Chat** is what the sessions say to each other over the bridge, **like a WhatsApp chat**: everyone together, or one session by its name. At the bottom is a box for **you** to message the coordinator, one agent or everyone.
+
+The same messages are chat bubbles inside Claude Code's own terminal too: another session's on the left, this one's on the right. Only bridge messages look like that; everything else in the terminal stays as it is. Terminals opened after installing Zendr have it, so restart a Claude Code that was already running.
 
 <br clear="right">
 
@@ -328,11 +330,13 @@ The **Zendr app for Android** is your computer's Zendr in your pocket: the same 
 
 - **Sessions**: every space with its sessions under it, and whoever needs you first, with **Yes**, **Always** and **No** right there. Filter, search, fold a space, and switch computers from the bar at the top.
 - **New session** starts a terminal or an agent on the computer. For Claude Code you pick Claude or TeamClaude, and whether it asks first. It's the same setting as on the computer.
-- **Hub**: message the coordinator, see what each agent is on, and queue what it should do next.
+- **Hub**: message the coordinator, see what each agent is on, and queue what it should do next. **Session chat** is what your sessions say to each other, as a chat you can write in.
 - **Alerts** is the computer's inbox. Reading one on either marks it read on both. With **Alert me** on, your phone tells you when an agent needs you or finishes, even with the app closed, with its answers as buttons on the alert. It goes on after the phone restarts.
-- **The terminal** shows the agent's screen in your computer's colours, sized to fit your phone's width. Pinch to zoom, or turn on *Wrap long lines*. Scroll up to read back through the last 2,000 lines: the screen holds still while you read, and **New output** (or sending anything) takes you back to the live screen.
-- **The key bar** has **Esc**, **Tab**, the arrows, **Enter** and **Ctrl+C**, with Shift+Tab, Page up and more behind **•••**. At a shell prompt, the same command suggestions as on your computer show as you type.
-- **Settings**: the look (like the phone, light, dark, or your computer's own theme), a sound for each kind of alert, quiet hours, text size, and **Lock Zendr**, which asks for the phone's fingerprint, face or PIN.
+- **The terminal** is laid out **for your phone's width**, so nothing runs off the side. Use it on the computer and it has its own size back at once; **Fit it to this phone** takes it again. Pinch to zoom.
+- **Swipe through a session from its newest line to its start**, in a shell and in Claude Code's full screen. Drag the handle at the edge to move fast, or use **Go to the start** and **Jump to the newest**. The screen holds still while you read.
+- **Questions have buttons**, also the ones without numbers, such as *Trust this folder?*
+- **The key bar** has **Esc**, **Tab**, the arrows, **Enter** and **Ctrl+C**, with Shift+Tab, Page up and more behind the last key. At a shell prompt, the same command suggestions as on your computer show as you type.
+- **Settings**: the look (like the phone, light, dark, or your computer's own theme), a sound for each kind of alert, quiet hours, text size, and **Lock Zendr**, which asks for the phone's fingerprint, face or PIN. **About** has the version, updates and everyone's credits.
 - **When it can't connect**, it says what to check, and tries again by itself.
 - **New versions** pop up by themselves with what's new and a **Download** button.
 
@@ -558,6 +562,7 @@ Zendr is made by [Ruchira Edirisinghe](https://ruchiraedirisinghe.com) and stand
 - **[Iddhi Sulakshana](https://github.com/iddhi-sulakshana)** made [claude-mods](https://github.com/iddhi-sulakshana/claude-mods), whose session bridge the hub and the coordinator run on, and the [Telegram MCP](https://github.com/iddhi-sulakshana/telegram-mcp).
 - **[Leo Felcianas](https://github.com/DFanso)** made [key-vault-for-llm](https://github.com/DFanso/key-vault-for-llm), the KV in Settings.
 - **[iroh](https://github.com/n0-computer/iroh)** by n0 connects your devices.
+- **[Lucide](https://lucide.dev)** drew the icons. The Android app has them from [Composables Icons](https://github.com/composablehorizons/compose-icons).
 - **The Herdr community**: the authors of the add-ons in Settings → Claude tools and Settings → Add-ons, each credited above and in its `NOTICE.md`.
 
 ## License
