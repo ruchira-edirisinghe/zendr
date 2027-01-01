@@ -9,7 +9,7 @@ import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, hc, notify, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, nextCommand, appHome, home, readTextFile, writeTextFile, focused } from "herdr";
 import { Keeper, launch, startCoordinator } from "./coordinator.js";
 import { Queue } from "./queue.js";
-import { shellTitle, ink, CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
+import { giveAnswer, shellTitle, ink, CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
 
 // A session's own colour (mods/session-color), by terminal address.
 const ownColor = (address) => (feature("session_colors") && address ? hue((shared("agent.colors") ?? {})[address]) : null);
@@ -152,6 +152,7 @@ export default class Tabs extends View {
         else if (command === "hub") { if (feature("hub")) toggleSide("hub"); }
         else if (command === "coordinator" && !launch()) { if (feature("hub")) toggleSide("hub", true); } // it asks how first
         else if (command === "coordinator") startCoordinator({ focus: shared("zendr.features")?.coordinator_always !== true });
+        else if (command === "answer") { const a = shared("phone.answer"); setShared("phone.answer", null); if (a) giveAnswer(a.terminal, a.id).catch(() => {}); } // given on the phone
         else if (command === "graph") { if (feature("graph")) toggleSide("graph"); }
         else if (command === "overview") toggleOverview();
         else if (command === "grab") openGrab();
