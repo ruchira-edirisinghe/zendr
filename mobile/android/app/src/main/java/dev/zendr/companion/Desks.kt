@@ -15,7 +15,34 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** One of the answers an agent waits for: [key] is what picking it presses. */
-data class Answer(val key: String, val text: String, val label: String)
+data class Answer(val key: String, val text: String, val label: String) {
+    /** Its key is one to press; else it's an answer without a number ("menu:Yes, I trust this folder"). */
+    val numbered get() = !key.startsWith("menu:")
+}
+
+/** A session on the computer's session bridge, by the name the others call it. */
+data class Peer(val name: String, val role: String?, val terminal: String?)
+
+/** One message between sessions ([from] "user": written by you). [cut]: only its start is known. */
+data class Said(val id: String, val at: Long, val kind: String, val from: String, val to: List<String>, val text: String, val cut: Boolean = false) {
+    val mine get() = from == ME
+
+    companion object {
+        /** You, on the bridge. */
+        const val ME = "user"
+
+        fun fromJson(j: JSONObject): Said? {
+            val to = j.optJSONArray("to")
+            return Said(
+                j.optString("id").ifEmpty { return null }, j.optLong("at"), j.optString("kind", "message"), j.optString("from", "?"),
+                if (to == null) emptyList() else (0 until to.length()).map { to.optString(it) }, j.optString("text"), j.optBoolean("cut"),
+            )
+        }
+    }
+}
+
+/** Who is on the bridge, what was said last, and a mark ([rev]) that changes with the chat. */
+data class Bridge(val peers: List<Peer>, val last: Said?, val rev: String?)
 
 /** Something kept for an agent until it's free ([at]: not before then). */
 data class Queued(val id: String, val text: String, val at: Long? = null, val failed: Boolean = false)
@@ -51,6 +78,8 @@ data class Desk(
     val agents: List<Offer> = emptyList(),
     val inbox: List<Entry> = emptyList(),
     val theme: JSONObject? = null,
+    /** Null from a Zendr that doesn't tell. */
+    val bridge: Bridge? = null,
 ) {
     /** The spaces you work in (the coordinator's own is the hub's). */
     val yours: List<Space> get() = if (coordinatorSpace == null) spaces else spaces.filterNot { it.id == coordinatorSpace }
@@ -98,6 +127,9 @@ data class Desk(
                     }
                 },
                 theme = j.optJSONObject("theme"),
+                bridge = j.optJSONObject("bridge")?.let { b ->
+                    Bridge(each(b.optJSONArray("peers")) { p -> p.text("name")?.let { Peer(it, p.text("role"), p.text("terminal")) } }, b.optJSONObject("last")?.let(Said::fromJson), b.text("rev"))
+                },
             )
         }
     }
@@ -127,6 +159,9 @@ object Desks {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val holders = HashSet<String>()
     private val jobs = HashMap<String, Job>()
+
+    /** Something to tell a computer that outlives the screen it's about. */
+    fun later(block: suspend () -> Unit) { scope.launch { runCatching { block() } } }
 
     fun of(computer: String?): Look = computer?.let { looks[it] } ?: Look()
 

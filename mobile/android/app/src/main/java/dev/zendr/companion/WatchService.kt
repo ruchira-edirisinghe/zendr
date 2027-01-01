@@ -224,7 +224,7 @@ class AnswerReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val asks = Api.desk(store, c, null, 0)?.let { d -> d.session(terminal)?.let(d::answers) }.orEmpty()
-                if (asks.any { it.key == key }) Api.keys(store, c, terminal, listOf(key))
+                asks.firstOrNull { it.key == key }?.let { Api.answer(store, c, terminal, it) }
                 NotificationManagerCompat.from(context).cancel(id)
             } catch (e: Exception) {
                 // It stays up, so you see it wasn't answered.

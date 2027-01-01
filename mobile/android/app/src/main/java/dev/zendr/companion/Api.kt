@@ -112,15 +112,19 @@ class Store(context: Context) {
     fun sound(kind: AlertKind): String = prefs.getString("sound-${kind.key}", null) ?: kind.usual
     fun setSound(kind: AlertKind, sound: String) = prefs.edit().putString("sound-${kind.key}", sound).apply()
 
-    /** The terminal's text size in sp; 0 fits the computer's terminal to the phone's width. */
+    /** The terminal's text size in sp; 0 is the usual one (or what fits the computer's width). */
     var textSize: Float
         get() = prefs.getFloat("textSize", 0f)
         set(v) = prefs.edit().putFloat("textSize", v).apply()
 
-    /** Long lines wrap to the phone's width instead of scrolling sideways. */
-    var wrap: Boolean
-        get() = prefs.getBoolean("wrap", false)
-        set(v) = prefs.edit().putBoolean("wrap", v).apply()
+    /** An open terminal is laid out for this phone's width; off, it keeps the computer's. */
+    var ownWidth: Boolean
+        get() = prefs.getBoolean("ownWidth", true)
+        set(v) = prefs.edit().putBoolean("ownWidth", v).apply()
+
+    /** When the sessions' chat on a computer was last read here (ms). */
+    fun chatRead(computer: String): Long = prefs.getLong("chat-$computer", 0L)
+    fun setChatRead(computer: String, at: Long) = prefs.edit().putLong("chat-$computer", at).apply()
 
     /** "system", "light", "dark" or "computer" (see [Appearance]). */
     var theme: String
@@ -368,17 +372,50 @@ object Api {
 
     /**
      * A terminal's screen and recent history. A computer that can (Zendr 0.3 and later) sends it
-     * with its colours and its theme; an older one, plain text.
+     * with its colours and its theme; an older one, plain text. With [fit] it's laid out in that
+     * size for as long as it's read; [claim] takes it back from someone using it on the computer.
      */
-    suspend fun screen(store: Store?, c: Computer, terminal: String, lines: Int = 300): ScreenText {
-        val j = call(store, c, "GET", "/api/read?terminal=${URLEncoder.encode(terminal, "UTF-8")}&lines=$lines&styled=1")
+    suspend fun screen(store: Store?, c: Computer, terminal: String, lines: Int = 300, fit: Fit? = null, claim: Boolean = false): ScreenText {
+        val size = if (fit == null) "" else "&fit=${fit.cols}x${fit.rows}" + if (claim) "&claim=1" else ""
+        val j = call(store, c, "GET", "/api/read?terminal=${URLEncoder.encode(terminal, "UTF-8")}&lines=$lines&styled=1$size")
         return ScreenText(
             text = j.optString("text"),
             styled = j.optBoolean("styled", false),
             cols = j.optInt("cols", 0),
             palette = Palette.fromJson(j.optJSONObject("palette")),
+            rows = j.optInt("rows", 0),
+            fit = if (j.has("fit")) j.optBoolean("fit") else null,
+            full = j.optBoolean("full"),
         )
     }
+
+    /**
+     * Turns the wheel of a program that scrolls itself, [times] times [steps] (up; less than 0 is
+     * down): its screen after each, until nothing moves.
+     */
+    suspend fun scroll(store: Store?, c: Computer, terminal: String, steps: Int, times: Int): List<String> {
+        val a = call(store, c, "POST", "/api/scroll", JSONObject().put("terminal", terminal).put("steps", steps).put("times", times)).optJSONArray("screens") ?: return emptyList()
+        return (0 until a.length()).map { a.optString(it) }
+    }
+
+    /** Back down to where it was before [scroll]. */
+    suspend fun newest(store: Store?, c: Computer, terminal: String) = call(store, c, "POST", "/api/scroll", JSONObject().put("terminal", terminal).put("end", true))
+
+    /** This phone closed it: the computer lays it out for its own window again. */
+    suspend fun left(store: Store?, c: Computer, terminal: String) = call(store, c, "POST", "/api/left", JSONObject().put("terminal", terminal))
+
+    /** Gives an agent the answer: its number, or, for a question without numbers, the answer itself. */
+    suspend fun answer(store: Store?, c: Computer, terminal: String, a: Answer) =
+        if (a.numbered) keys(store, c, terminal, listOf(a.key)) else call(store, c, "POST", "/api/answer", JSONObject().put("terminal", terminal).put("id", a.key))
+
+    /** What the sessions say to each other, oldest first. */
+    suspend fun chat(store: Store?, c: Computer): List<Said> {
+        val a = call(store, c, "GET", "/api/chat").optJSONArray("messages") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(Said::fromJson) }
+    }
+
+    /** Says [text] to the sessions named in [to]. */
+    suspend fun say(store: Store?, c: Computer, to: List<String>, text: String) = call(store, c, "POST", "/api/say", JSONObject().put("to", JSONArray(to)).put("text", text))
 
     /** Commands from the computer's history that start with [prefix], best first (none from older ones). */
     suspend fun suggest(store: Store?, c: Computer, prefix: String, limit: Int = 3): List<String> {
@@ -414,8 +451,15 @@ data class Session(
 
 data class Space(val id: String, val name: String, val sessions: List<Session>, val folder: String? = null, val machine: String? = null, val active: Boolean = false)
 
-/** What `/api/read` sent: the text (with colour escapes when [styled]), how wide the terminal is. */
-data class ScreenText(val text: String, val styled: Boolean, val cols: Int, val palette: Palette?)
+/** A terminal's size in characters. */
+data class Fit(val cols: Int, val rows: Int)
+
+/**
+ * What `/api/read` sent: the text (with colour escapes when [styled]) and the terminal's size.
+ * [fit]: whether it has the size this phone asked for (null from an older Zendr, which can't).
+ * [full]: a program that keeps its history to itself and scrolls it by the wheel ([Api.scroll]).
+ */
+data class ScreenText(val text: String, val styled: Boolean, val cols: Int, val palette: Palette?, val rows: Int = 0, val fit: Boolean? = null, val full: Boolean = false)
 
 private val APP_NAMES = mapOf(
     "claude-code" to "Claude Code", "codex" to "Codex", "gemini" to "Gemini", "opencode" to "opencode",

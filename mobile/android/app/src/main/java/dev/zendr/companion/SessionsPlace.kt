@@ -249,7 +249,7 @@ fun WaitingCard(doer: Doer, desk: Desk, s: Session, space: Space, modifier: Modi
         } else if (answers.isNotEmpty()) AnswerChips(answers, Modifier.padding(top = 12.dp)) { a ->
             view.tap(doer.store)
             given = a
-            doer.run(failed = { given = null }) { Api.keys(doer.store, it, s.terminal, listOf(a.key)) }
+            doer.run(failed = { given = null }) { Api.answer(doer.store, it, s.terminal, a) }
         }
     }
 }

@@ -2,8 +2,12 @@ package dev.zendr.companion
 
 /** Reading back through a terminal's history on the phone. */
 object History {
-    /** How many lines the computer sends at most (terminal.screen and `hc read` stop at 2000). */
-    const val MOST = 2000
+    /** How many lines the computer sends at most (src/phone.rs `LINES`); an older Zendr stops at [OLDER]. */
+    const val MOST = 10_000
+    const val OLDER = 2000
+
+    /** How many to ask for next, with [have] of them here. Most of the time the first is enough. */
+    fun next(have: Int): Int = if (have < 1400) 1500 else MOST
 
     /**
      * How many of [fetched]'s lines come before [shown]: the earlier lines to add above what's on the
