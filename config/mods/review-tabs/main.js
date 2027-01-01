@@ -7,7 +7,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, hc, notify, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, nextCommand, appHome, home, readTextFile, writeTextFile, focused } from "herdr";
-import { Keeper, startCoordinator } from "./coordinator.js";
+import { Keeper, launch, startCoordinator } from "./coordinator.js";
 import { Queue } from "./queue.js";
 import { shellTitle, ink, CONTROL, find, feature, hue, iconButton, spinner } from "./ui.js";
 
@@ -150,6 +150,7 @@ export default class Tabs extends View {
         const command = await nextCommand();
         if (command === "inbox") openInbox();
         else if (command === "hub") { if (feature("hub")) toggleSide("hub"); }
+        else if (command === "coordinator" && !launch()) { if (feature("hub")) toggleSide("hub", true); } // it asks how first
         else if (command === "coordinator") startCoordinator({ focus: shared("zendr.features")?.coordinator_always !== true });
         else if (command === "graph") { if (feature("graph")) toggleSide("graph"); }
         else if (command === "overview") toggleOverview();
@@ -229,6 +230,8 @@ export default class Tabs extends View {
 
   // The coordinator waits for an answer: the Hub opens with its question on top, once for each.
   coordinatorAsks() {
+    // Always on, and not set up: the Hub asks how it runs Claude Code.
+    if (feature("hub") && shared("zendr.features")?.coordinator_always === true && !launch() && !this.setUp && find(layout(), "side")) { this.setUp = true; toggleSide("hub", true); }
     const own = feature("hub") ? shared("coordinator")?.space : null;
     const a = own ? agents().find((x) => x.space === own && x.status === "blocked") : null;
     const ask = a ? (shared("agents.asks") ?? {})[a.address] : null, key = a ? `${a.address}:${ask?.title ?? ""}:${(ask?.lines ?? []).join("|")}` : null;

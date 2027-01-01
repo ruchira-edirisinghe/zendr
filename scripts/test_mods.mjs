@@ -4,12 +4,13 @@ import { register } from "node:module";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
-const NAMES = ["agents", "hc", "notify", "panes", "shared", "setShared", "readTextFile"];
+const NAMES = ["agents", "hc", "notify", "panes", "shared", "setShared", "readTextFile", "appHome", "claudeHome", "exec", "home", "run", "sessionBridgeDir", "spaces", "window"];
 const stub = `data:text/javascript,${encodeURIComponent(NAMES.map((n) => `export const ${n} = (...a) => globalThis.herdr.${n}(...a);`).join("\n"))}`;
 const drawing = "data:text/javascript,export const div = null, svg = null, image = null, v_flex = null, h_flex = null, Input = null;";
 register(`data:text/javascript,${encodeURIComponent(`export async function resolve(s, c, next) { return s === "herdr" ? { url: ${JSON.stringify(stub)}, shortCircuit: true } : s.startsWith("gpui") ? { url: ${JSON.stringify(drawing)}, shortCircuit: true } : next(s, c); }
 export async function load(u, c, next) { return u.includes("/config/mods/") ? next(u, { ...c, format: "module" }) : next(u, c); }`)}`);
 const { Queue } = await import("../config/mods/review-tabs/queue.js");
+const { bridgePlugin, line } = await import("../config/mods/review-tabs/coordinator.js");
 const ui = await import("../config/mods/hub/ui.js");
 const { readTasks, vscodeTasks, makeTargets, plain } = await import("../config/mods/commands/tasks.js");
 
@@ -153,4 +154,17 @@ test("a choice is entered only once the mark is on it", async () => {
   assert.deepEqual(pressed, []);
   await ui.giveAnswer("t1", "2");
   assert.deepEqual(pressed, ["2"]);
+});
+
+test("the coordinator runs the way it was set up, and brings the bridge where it's missing", async () => {
+  const files = { "/h/.claude/plugins/installed_plugins.json": JSON.stringify({ plugins: { "session-bridge@claude-mods": [{ installPath: "/p/bridge" }] } }) };
+  Object.assign(herdr, { home: () => "/h", claudeHome: () => "/h/.claude", sessionBridgeDir: () => "/b", window: () => ({ platform: "linux" }),
+    readTextFile: async (p) => { if (!files[p]) throw new Error("none"); return files[p]; } });
+  assert.equal(await bridgePlugin(false), null, "Claude has it already");
+  assert.equal(await bridgePlugin(true), "/p/bridge", "TeamClaude doesn't");
+  files["/h/.claude-teamclaude/plugins/installed_plugins.json"] = files["/h/.claude/plugins/installed_plugins.json"];
+  assert.equal(await bridgePlugin(true), null);
+  const text = line({ team: true, skip: true }, "/p/bridge");
+  assert.match(text, / 'tclaude' '--dangerously-skip-permissions' '--plugin-dir' '\/p\/bridge' /);
+  assert.match(line({ team: false, skip: false }), / 'claude' '--append-system-prompt' /);
 });

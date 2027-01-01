@@ -158,6 +158,36 @@ export default class Hub extends View {
     this.giving = null; cx.notify();
   }
 
+  // How the coordinator runs Claude Code, asked before it first starts: whose account, then
+  // whether it asks before it acts. Then it starts.
+  setup(t) {
+    const now = shared("coordinator.launch"), teams = shared("claude.team_here") !== false, step = teams ? this.step ?? 1 : 2;
+    const team = teams ? this.team ?? now?.team ?? false : false;
+    const choice = (id, icon, tone, label, about, on, fn) => h_flex().id(id).role("button").w_full().p(11).gap(11).items_center().rounded(12).border_1().border_color(on ? tone : tone + "5c").bg(tone + (on ? "2e" : "14")).cursor_pointer().hover((s) => s.bg(tone + "3a"))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); cx.notify(); })
+      .child(tile(t, svg(icon).size(17).text_color(tone), 34, tone + "26"))
+      .child(v_flex().flex_1().min_w(0).gap(2).child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(label)).child(div().text_size(12).line_height("16px").text_color(t.muted).child(about)));
+    const finish = (skip) => {
+      setShared("coordinator.launch", { team, skip });
+      this.step = null; this.team = null; this.changing = false; this.to = COORDINATOR;
+      run("review-tabs.coordinator");
+    };
+    const cancel = now ? outline(t, "hub-setup-cancel", "Cancel", () => { this.changing = false; this.step = null; this.team = null; }, { height: 32 }) : null;
+    return row(t, "hub-setup").p(14).gap(12).border_color(t.accent + "99")
+      .child(h_flex().gap(11).items_center().child(tile(t, svg("mods/hub/crown.svg").size(19).text_color(t.accent), 38, t.accent + "26"))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().text_size(14.5).font_semibold().child(step === 1 ? "How do you run Claude Code?" : "Should it ask before it acts?"))
+          .child(div().text_size(12).text_color(t.muted).child(teams ? `Setting up the coordinator, ${step} of 2` : "Setting up the coordinator"))))
+      .when(step === 1, (el) => el.child(v_flex().gap(8)
+        .child(choice("hub-setup-team", "mods/hub/users.svg", "#8b7cf6", "TeamClaude", "Your team's account (tclaude)", now?.team === true, () => { this.team = true; this.step = 2; }))
+        .child(choice("hub-setup-own", "mods/hub/terminal.svg", t.accent, "Claude", "Your own account (claude)", now?.team === false, () => { this.team = false; this.step = 2; })))
+        .when(Boolean(cancel), (x) => x.child(cancel)))
+      .when(step === 2, (el) => el.child(v_flex().gap(8)
+        .child(choice("hub-setup-ask", "mods/start-sheet/shield.svg", t.done, "Asks first", "You allow each change or command, here at the top", now?.skip === false, () => finish(false)))
+        .child(choice("hub-setup-skip", "mods/start-sheet/zap.svg", t.working, "Skip asking", "It acts without asking (--dangerously-skip-permissions)", now?.skip === true, () => finish(true))))
+        .when(teams || Boolean(cancel), (y) => y.child(h_flex().gap(8).when(teams, (x) => x.child(outline(t, "hub-setup-back", "Back", () => { this.step = 1; }, { height: 32 }))).when(Boolean(cancel), (x) => x.child(cancel)))));
+  }
+
   // The coordinator, always at the top: its name and state, what it asks with the answers, and
   // its terminal a click away.
   lead(t, r) {
@@ -187,7 +217,12 @@ export default class Hub extends View {
       .when(options.length > 0, (el) => el.child(v_flex().gap(6).children(options.map(answer))))
       .when(login, (el) => el.child(div().text_size(12.5).line_height("18px").text_color(t.muted).child("Claude Code is signed out here, so it can't work yet."))
         .child(primary(t, "hub-lead-login", "Sign in", (cx) => { if (!open) this.openLead(r.address, cx); hc(["send", r.address, "/login"]).catch(() => {}); }, { height: 38 })))
-      .when(Boolean(r.address), (el) => el.child(outline(t, "hub-lead-open", open ? `Back to ${this.before()?.name ?? "your work"}` : "Open its terminal", (cx) => this.openLead(r.address, cx), { height: 36, icon: open ? null : "mods/hub/terminal.svg" })));
+      .when(Boolean(r.address), (el) => el.child(outline(t, "hub-lead-open", open ? `Back to ${this.before()?.name ?? "your work"}` : "Open its terminal", (cx) => this.openLead(r.address, cx), { height: 36, icon: open ? null : "mods/hub/terminal.svg" })))
+      .when(Boolean(shared("coordinator.launch")), (el) => { const how = shared("coordinator.launch"); return el.child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(`${how.team ? "TeamClaude" : "Claude"}, ${how.skip ? "never asks" : "asks first"}`))
+        .child(div().id("hub-lead-change").role("button").flex_none().px(8).py(4).rounded(8).text_size(12).font_semibold().text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Run it another way. It starts over.").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); this.changing = true; this.step = null; cx.notify(); }).child("Change"))); });
   }
 
   // Shows an agent's terminal: its space, then its pane.
@@ -270,13 +305,13 @@ export default class Hub extends View {
         [iconButton(t, "hub-close", "mods/workspace-chrome/x.svg", "Close", () => run("layout.hide", { id: "side" }))]))
       // Outside what scrolls: always in sight.
       .child(div().flex_none().px(4).pb(10)
-        .child(lead ? this.lead(t, lead) : row(t, "hub-none").p(14).gap(12)
+        .child(this.changing || (!shared("coordinator.launch") && (lead?.address || (shared("zendr.features") ?? {}).coordinator_always === true)) ? this.setup(t) : lead ? this.lead(t, lead) : row(t, "hub-none").p(14).gap(12)
           .child(h_flex().gap(11).items_center().child(tile(t, svg("mods/hub/crown.svg").size(19).text_color(t.foreground), 38, t.canvas))
             .child(div().flex_1().text_size(14).font_semibold().child("No coordinator yet")))
           .child(div().text_size(12.5).line_height("18px").text_color(t.muted).child(this.bridge === false
             ? "Install the session-bridge mod in Claude Code first. Then a coordinator can plan work and message your other agents."
             : "A Claude Code session that plans the work and messages your other agents."))
-          .child(outline(t, "hub-start", "Start coordinator", () => { this.to = COORDINATOR; run("review-tabs.coordinator"); }, { icon: "mods/hub/crown.svg", tip: "Start Claude Code as the coordinator. It shows up here" }))))
+          .child(outline(t, "hub-start", "Start coordinator", () => { this.to = COORDINATOR; if (shared("coordinator.launch")) run("review-tabs.coordinator"); else this.changing = true; }, { icon: "mods/hub/crown.svg", tip: "Start Claude Code as the coordinator. It shows up here" }))))
       .child(v_flex().id("hub-body").flex_1().min_h(0).overflow_y_scroll().px(4).pb(12)
         .child(h_flex().px(4).pt(2).gap(12).items_center()
           .child(v_flex().flex_1().min_w(0).gap(1).child(div().text_size(13).font_semibold().child("Always on")).child(div().text_size(12).line_height("16px").text_color(t.muted).child("Starts with Zendr and works from here.")))
