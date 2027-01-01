@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
@@ -63,16 +64,16 @@ class ScreensTest {
     private fun wait(text: String, ms: Long = 15_000) = try {
         compose.waitUntil(ms) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     } catch (e: Throwable) {
-        shot("failed")
+        shot("failed", still = false)
         throw AssertionError("\"$text\" never showed", e)
     }
     private fun gone(text: String, ms: Long = 15_000) = compose.waitUntil(ms) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
     private fun tap(text: String) = compose.onAllNodesWithText(text).onFirst().performClick()
     private fun tapOn(description: String) = compose.onNodeWithContentDescription(description).performClick()
 
-    private fun shot(name: String) {
+    private fun shot(name: String, still: Boolean = true) {
         val to = System.getenv("ZENDR_SHOTS") ?: return
-        compose.waitForIdle()
+        if (still) compose.waitForIdle()
         // Its windows one over the other (a sheet or a box is its own), drawn straight into a picture.
         val views = compose.onAllNodes(isRoot()).fetchSemanticsNodes().map { (it.root as ViewRootForTest).view.rootView }.distinct()
         compose.runOnUiThread {
@@ -180,6 +181,86 @@ class ScreensTest {
         shot("8-keys")
     }
 
+    @Test fun aQuestionWithoutNumbersHasItsButtonsToo() = paired("dark") {
+        wait("Needs you")
+        gone("your settings")
+        zendr.change { getJSONObject("asks").put("t4", org.json.JSONArray("""[{"id":"menu:No, exit","text":"No, exit","label":"No"},{"id":"menu:Yes, I trust this folder","text":"Yes, I trust this folder","label":"Yes"}]""")) }
+        zendr.status("t4", "blocked")
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Fixed the login redirect", substring = true))
+        compose.onAllNodes(hasText("Fixed the login redirect", substring = true)).onFirst().performClick()
+        wait("Choose an answer")
+        wait("Yes, I trust this folder")
+        shot("8-trust")
+        assertEquals("its key isn't one to read", 0, compose.onAllNodesWithText("menu:", substring = true).fetchSemanticsNodes().size)
+        tap("Yes, I trust this folder")
+        compose.waitUntil(8000) { zendr.got("/api/answer", "\"t4\"", "menu:Yes, I trust this folder") }
+    }
+
+    private fun openStory() {
+        wait("Needs you")
+        gone("your settings")
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Fixed the login redirect", substring = true))
+        compose.onAllNodes(hasText("Fixed the login redirect", substring = true)).onFirst().performClick()
+        wait("Step 600 of the login work")
+    }
+
+    @Test fun aTerminalHasThePhonesWidthAndGivesItBack() = paired("dark") {
+        openStory()
+        compose.waitUntil(8000) { zendr.fit != null }
+        val (cols, rows) = zendr.fit!!.split('x').map { it.toInt() }
+        assertTrue("$cols by $rows", cols in 40..70 && rows in 25..70)
+        shot("13-width")
+        // Someone types on the computer: it has its size back, and the phone can take it again.
+        zendr.taken = true
+        wait("In use on the computer")
+        shot("13-taken")
+        tap("Fit it to this phone")
+        gone("In use on the computer")
+        assertTrue(!zendr.taken)
+        tapOn("Back")
+        compose.waitUntil(8000) { zendr.got("/api/left", "\"t4\"") }
+    }
+
+    @Test fun aFullScreenIsSwipedToItsStartAndBack() = paired("dark") {
+        openStory()
+        // Nothing above it to scroll to: pulling it down reads what came before.
+        compose.onAllNodes(hasText("Step 590 of the login work", substring = true)).onFirst().performTouchInput { down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(0f, 60f)) }; up() }
+        compose.waitUntil(8000) { zendr.got("/api/scroll", "\"t4\"") }
+        compose.waitUntil(8000) { compose.onAllNodesWithText("Step 600 of the login work", substring = true).fetchSemanticsNodes().isEmpty() || compose.onAllNodes(hasContentDescription("Jump to the newest")).fetchSemanticsNodes().isNotEmpty() }
+        shot("14-back")
+        tapOn("Go to the start")
+        wait("The very first line", 20_000)
+        wait("The start of this session.")
+        shot("14-start")
+        tapOn("Jump to the newest")
+        compose.waitUntil(8000) { zendr.got("/api/scroll", "\"end\":true") }
+        wait("Step 600 of the login work")
+        gone("The very first line")
+    }
+
+    private fun chat(theme: String) = paired(theme) {
+        wait("Needs you")
+        gone("your settings")
+        tap("Hub")
+        wait("Session chat")
+        shot("15-hub")
+        tap("Session chat")
+        wait("Lowercase works")
+        wait("Today")
+        shot("15-chat")
+        compose.onNode(hasSetTextAction()).performTextInput("How is it going?")
+        tapOn("Send")
+        compose.waitUntil(8000) { zendr.got("/api/say", "How is it going?", "[\"coordinator\"]") }
+        wait("How is it going?")
+        compose.onAllNodesWithText("tester").onFirst().performClick()
+        gone("Start with the cart totals")
+        shot("15-one")
+    }
+
+    @Test fun theSessionsChatIsReadAndJoined() = chat("dark")
+
+    @Test fun theSessionsChatInLight() = chat("light")
+
     @Test fun workIsQueuedAndTakenBack() = paired("dark") {
         wait("Writing the checkout tests")
         gone("your settings")
@@ -248,10 +329,13 @@ class ScreensTest {
         gone("your settings")
         tap("Settings")
         wait("Look")
-        for (what in listOf("Alert me", "Add a computer", "Text size", "Keep the screen on", "Lock Zendr", "About and updates")) compose.onAllNodesWithText(what).onFirst().performScrollTo()
+        for (what in listOf("Alert me", "Add a computer", "Text size", "Keep the screen on", "Lock Zendr", "About", "Ruchira Edirisinghe", "Iddhi Sulakshana", "Leo Felcianas", "Herdr", "cmux", "Warp", "iroh", "Lucide", "Notices", "More about Zendr")) compose.onAllNodesWithText(what).onFirst().performScrollTo()
         shot("7-settings-end")
-        tap("About and updates")
-        wait("Leo Felcianas")
+        compose.onAllNodesWithText("The Herdr community").onFirst().performScrollTo().performClick()
+        wait("jkuepker")
+        shot("7-settings-credits")
+        compose.onAllNodesWithText("More about Zendr").onFirst().performScrollTo().performClick()
+        wait("in your pocket")
         Thread.sleep(300)
         shot("12-about")
     }

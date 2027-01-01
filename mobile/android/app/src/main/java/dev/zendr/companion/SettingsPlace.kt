@@ -66,7 +66,7 @@ fun SettingsPlace(store: Store, onAbout: () -> Unit, onPair: () -> Unit, onCompu
     var quiet by remember { mutableStateOf(store.quiet) }
     var quietFrom by remember { mutableStateOf(store.quietFrom) }
     var quietTo by remember { mutableStateOf(store.quietTo) }
-    var wrap by remember { mutableStateOf(store.wrap) }
+    var own by remember { mutableStateOf(store.ownWidth) }
     var size by remember { mutableStateOf(store.textSize) }
     var awake by remember { mutableStateOf(store.awake) }
     var haptics by remember { mutableStateOf(store.haptics) }
@@ -122,7 +122,7 @@ fun SettingsPlace(store: Store, onAbout: () -> Unit, onPair: () -> Unit, onCompu
                     }
                     Line()
                 }
-                SettingRow("Add a computer", "Scan the code in Zendr → Settings → Phone.", Glyphs.Plus, onClick = onPair)
+                SettingRow("Add a computer", "Scan the code in Zendr, under Settings, Phone.", Glyphs.Plus, onClick = onPair)
             }
 
             Title("Terminal")
@@ -130,11 +130,11 @@ fun SettingsPlace(store: Store, onAbout: () -> Unit, onPair: () -> Unit, onCompu
                 Column(Modifier.padding(14.dp)) {
                     Text("Text size", fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
                     Text("Pinch a terminal to set any size.", fontSize = 13.sp, color = t.muted, modifier = Modifier.padding(bottom = 10.dp))
-                    val sizes = listOf("0" to "Fit", "10" to "Small", "13" to "Medium", "16" to "Large")
+                    val sizes = listOf("0" to "Usual", "10" to "Small", "14" to "Large", "17" to "Larger")
                     Segments(sizes, sizes.minByOrNull { kotlin.math.abs(it.first.toFloat() - size) }!!.first) { size = it.toFloat(); store.textSize = size }
                 }
                 Line()
-                ToggleRow("Wrap long lines", "Instead of scrolling sideways.", Glyphs.Wrap, on = wrap) { wrap = it; store.wrap = it }
+                ToggleRow("Use this phone's width", if (own) "An open terminal is laid out to fit this phone." else "It keeps the computer's width: swipe sideways to see it all.", Glyphs.Width, on = own) { own = it; store.ownWidth = it }
                 Line()
                 ToggleRow("Keep the screen on", "While a terminal is open.", Glyphs.Sun, t.working, awake) { awake = it; store.awake = it }
                 Line()
@@ -149,8 +149,22 @@ fun SettingsPlace(store: Store, onAbout: () -> Unit, onPair: () -> Unit, onCompu
                 }
             }
 
-            Title("Zendr")
-            Card { SettingRow("About and updates", "Version ${remember { Updates.installed(context) }}", Glyphs.Info, onClick = onAbout) }
+            Title("About")
+            Card {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ZendrLogo(52.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Zendr", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text("Version ${remember { Updates.installed(context) }}", fontSize = 13.5.sp, color = t.muted)
+                    }
+                }
+                Line(0.dp)
+                UpdatesRow(store)
+                Line()
+                SettingRow("More about Zendr", "The project, its source and how to report a problem.", Glyphs.Info, onClick = onAbout)
+            }
+            Credits()
         }
     }
 
