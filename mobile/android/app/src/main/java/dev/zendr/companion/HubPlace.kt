@@ -53,7 +53,7 @@ import java.util.Locale
 
 /** The hub: the coordinator to talk to, every agent and what it's on, and what's queued for them. */
 @Composable
-fun HubPlace(doer: Doer, look: Look, onSwitch: () -> Unit, onPair: () -> Unit, onOpen: (Session) -> Unit) {
+fun HubPlace(doer: Doer, look: Look, onSwitch: () -> Unit, onPair: () -> Unit, onChat: () -> Unit, onOpen: (Session) -> Unit) {
     val t = tones
     val desk = look.desk
     val computer = doer.computer
@@ -74,6 +74,9 @@ fun HubPlace(doer: Doer, look: Look, onSwitch: () -> Unit, onPair: () -> Unit, o
                 val sorted = agents.sortedBy { a -> order.indexOf(a.status).let { if (it < 0) 9 else it } }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp)) {
                     item(key = "coordinator") { Coordinator(doer, desk, onOpen) }
+                    desk.bridge?.takeIf { it.peers.isNotEmpty() || it.last != null }?.let { b ->
+                        item(key = "chat") { ChatCard(doer.store, computer.id, b, Modifier.padding(top = 10.dp), onChat) }
+                    }
                     item(key = "agents") { Title("Agents", count = agents.size.takeIf { it > 0 }) }
                     if (sorted.isEmpty()) item(key = "none") {
                         Card { Text("No agent runs on ${computer.name}. Start one under Sessions, or ask the coordinator to.", fontSize = 14.5.sp, lineHeight = 20.sp, color = t.muted, modifier = Modifier.padding(16.dp)) }
@@ -131,7 +134,7 @@ private fun Coordinator(doer: Doer, desk: Desk, onOpen: (Session) -> Unit) {
             return@Column
         }
         if (me != null) desk.answers(me).takeIf { it.isNotEmpty() }?.let { answers ->
-            AnswerChips(answers, Modifier.padding(top = 13.dp)) { a -> doer.run { Api.keys(doer.store, it, own, listOf(a.key)) } }
+            AnswerChips(answers, Modifier.padding(top = 13.dp)) { a -> doer.run { Api.answer(doer.store, it, own, a) } }
         }
         Spacer(Modifier.height(14.dp))
         fun send() {
@@ -156,7 +159,7 @@ private fun Coordinator(doer: Doer, desk: Desk, onOpen: (Session) -> Unit) {
             Box(
                 Modifier.size(42.dp).press(CONTROL, ready, "Send") { send() }.background(if (ready) t.fill else t.raised).semantics { contentDescription = "Send" },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Glyphs.Up, null, tint = if (ready) t.onFill else t.dim, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Glyphs.Send, null, tint = if (ready) t.onFill else t.dim, modifier = Modifier.size(20.dp)) }
         }
         AnimatedVisibility(sent != null) {
             Row(Modifier.padding(top = 10.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {

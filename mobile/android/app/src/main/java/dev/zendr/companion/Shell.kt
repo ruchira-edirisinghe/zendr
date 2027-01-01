@@ -98,7 +98,7 @@ fun Shell(
             ) { p ->
                 when (p) {
                     Place.Sessions -> SessionsPlace(doer, look, onSwitch = { switching = true }, onPair = onPair, onOpen = ::open, onStarted = onOpen)
-                    Place.Hub -> HubPlace(doer, look, onSwitch = { switching = true }, onPair = onPair, onOpen = ::open)
+                    Place.Hub -> HubPlace(doer, look, onSwitch = { switching = true }, onPair = onPair, onChat = { computer?.let { onOpen(Screen.Chat(it.id)) } }, onOpen = ::open)
                     Place.Alerts -> AlertsPlace(store, onSettings = { onPlace(Place.Settings) }, onOpen = { n ->
                         val c = store.computers().firstOrNull { it.id == n.computer }
                         when {

@@ -41,6 +41,7 @@ sealed class Screen {
     data object Main : Screen()
     data object Pair : Screen()
     data object About : Screen()
+    data class Chat(val computer: String) : Screen()
     data class Terminal(
         val computer: String,
         val terminal: String,
@@ -173,6 +174,7 @@ class MainActivity : ComponentActivity() {
                         while (stack.size > 1) back()
                     }
                     Screen.About -> AboutScreen(store, onBack = ::back)
+                    is Screen.Chat -> ChatScreen(store, s.computer, onBack = ::back)
                     is Screen.Terminal -> TerminalScreen(store, s, onBack = ::back, onPair = { open(Screen.Pair) })
                 }
             }
