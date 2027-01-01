@@ -528,7 +528,12 @@ impl Core {
     /// Starts a program in a new core terminal and returns its address (`tN`).
     /// Starts a terminal, here or on another machine (`on`: its name in `hc machine ls`).
     pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
-        let env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+        let mut env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+        if on.is_none()
+            && let Some(dirs) = claude_mods(&crate::mods::app_dir().join("claude"), std::env::var("CLAUDE_CODE_PLUGIN_DIRS").ok().as_deref())
+        {
+            env["CLAUDE_CODE_PLUGIN_DIRS"] = json!(dirs);
+        }
         let mut params = json!({"argv": argv, "cwd": cwd, "env": env, "labels": labels, "on": on, "keep": true, "display": display});
         // Released cores ignore unknown parameters, including when forwarding to another machine.
         if let Some((cols, rows)) = size {
@@ -653,6 +658,19 @@ impl Drop for Core {
             let _ = child.wait();
         }
     }
+}
+
+/// What Zendr adds to Claude Code in the terminals it starts here (the folders in `dir`, such as
+/// bridge-chat, which draws the session bridge's messages as a chat), as Claude Code reads it:
+/// after any `own` ones the person set.
+fn claude_mods(dir: &std::path::Path, own: Option<&str>) -> Option<String> {
+    let mut all: Vec<std::path::PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.join(".claude-plugin/plugin.json").is_file()).collect();
+    if all.is_empty() {
+        return None;
+    }
+    all.sort();
+    let own = own.filter(|o| !o.is_empty()).map(|o| std::env::split_paths(o).collect::<Vec<_>>()).unwrap_or_default();
+    std::env::join_paths(own.into_iter().chain(all)).ok()?.into_string().ok()
 }
 
 /// A core that is never there, for tests that open the window: every call
@@ -1006,5 +1024,20 @@ mod tests {
             assert_eq!(check(&hello(GENERATION, have, USES)), Ok(()));
         }
         assert!(matches!(check(&hello(GENERATION, "0.1.10", USES)), Err(Mismatch::TooOld { .. })));
+    }
+
+    #[test]
+    fn claude_code_gets_zendrs_mods_after_the_persons_own() {
+        let dir = std::env::temp_dir().join(format!("zendr-claude-mods-{}", std::process::id()));
+        assert_eq!(super::claude_mods(&dir, None), None);
+        std::fs::create_dir_all(dir.join("notes")).unwrap();
+        assert_eq!(super::claude_mods(&dir, Some("x")), None, "a folder that isn't one adds nothing");
+        std::fs::create_dir_all(dir.join("chat/.claude-plugin")).unwrap();
+        std::fs::write(dir.join("chat/.claude-plugin/plugin.json"), "{}").unwrap();
+        let chat = dir.join("chat");
+        assert_eq!(super::claude_mods(&dir, Some("")).unwrap(), chat.to_str().unwrap());
+        let both = super::claude_mods(&dir, Some("mine")).unwrap();
+        assert_eq!(std::env::split_paths(&both).collect::<Vec<_>>(), [std::path::PathBuf::from("mine"), chat]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

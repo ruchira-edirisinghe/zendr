@@ -17,7 +17,15 @@
 //!   GET  /api/state                       spaces, tabs and terminals with their state (`herdr-app ls`)
 //!   GET  /api/read?terminal=t7&lines=80   a terminal's screen (`hc read`); &styled=1 adds its
 //!                                         colours (escape codes), cols and the theme's palette
+//!                                         (&fit=52x60 lays it out in the phone's size while it's
+//!                                         read; &claim=1 takes it back from this computer)
 //!   POST /api/send  {terminal, text}      paste and press Enter (`hc send`)
+//!   POST /api/scroll {terminal, steps, times} or {terminal, end}   the wheel of a program that
+//!        scrolls itself, and its screens
+//!   POST /api/left   {terminal}              the phone closed it
+//!   POST /api/answer {terminal, id}          an answer to a question without numbers
+//!   GET  /api/chat                        what the sessions say to each other (session bridge)
+//!   POST /api/say    {to: [names], text}     a message to sessions on the bridge
 //!   POST /api/keys  {terminal, keys}      press keys: "enter", "esc", "1", "ctrl+c" (`hc keys`)
 //!   POST /api/focus {terminal}            show it on this computer
 //!   GET  /api/suggest?prefix=git&limit=5  commands from the history that start that way (suggest)
@@ -785,15 +793,30 @@ fn route(req: &Req) -> (u16, Value) {
         )),
         ("GET", "/api/state") => Ok(control(json!({ "ls": true }))),
         ("GET", "/api/read") => terminal().map(|t| {
-            let lines = q("lines").and_then(|l| l.parse::<u32>().ok()).unwrap_or(60).min(2000);
+            let lines = q("lines").and_then(|l| l.parse::<u32>().ok()).unwrap_or(60).min(crate::phone::LINES as u32);
             // With colours when the window shows that terminal; else the core's plain text.
             if q("styled").as_deref() == Some("1") {
-                if let (200, mut screen) = control(json!({ "do": "terminal.screen", "args": { "terminal": t, "lines": lines } })) {
+                let mut cmd = json!({ "phone": "screen", "terminal": t, "lines": lines, "claim": q("claim") == Some("1") });
+                if let Some((cols, rows)) = q("fit").and_then(|f| f.split_once('x')).and_then(|(c, r)| Some((c.parse::<u16>().ok()?, r.parse::<u16>().ok()?))) {
+                    cmd["cols"] = json!(cols);
+                    cmd["rows"] = json!(rows);
+                }
+                if let (200, mut screen) = control(cmd) {
                     screen["styled"] = json!(true);
                     return (200, screen);
                 }
             }
-            hc(&["read", "--json", "--lines", &lines.to_string(), "--", &t])
+            hc(&["read", "--json", "--lines", &lines.min(2000).to_string(), "--", &t])
+        }),
+        ("POST", "/api/scroll") => terminal().map(|t| {
+            let n = |k: &str| body.get(k).and_then(Value::as_i64);
+            if body["end"] == json!(true) { back_to_newest(&t) } else { scroll(&t, n("steps").unwrap_or(0), n("times").unwrap_or(1).clamp(1, 8) as usize) }
+        }),
+        ("POST", "/api/left") => terminal().map(|t| control(json!({ "phone": "screen", "terminal": t, "left": true }))),
+        ("POST", "/api/answer") => terminal().map(|_| {
+            let mut cmd = pick(&body, &["terminal", "id"]);
+            cmd["phone"] = json!("answer");
+            control(cmd)
         }),
         ("POST", "/api/send") => terminal().and_then(|t| {
             let text = body.get("text").and_then(Value::as_str).unwrap_or_default();
@@ -821,6 +844,12 @@ fn route(req: &Req) -> (u16, Value) {
         ("GET", "/api/desk") => {
             let wait = Duration::from_secs(q("wait").and_then(|w| w.parse().ok()).unwrap_or(0));
             Ok(crate::phone::watch(q("since"), wait, || control(json!({ "phone": "desk" }))))
+        }
+        ("GET", "/api/chat") => Ok(control(json!({ "phone": "chat" }))),
+        ("POST", "/api/say") => {
+            let mut cmd = pick(&body, &["to", "text"]);
+            cmd["phone"] = json!("say");
+            Ok(control(cmd))
         }
         ("POST", "/api/start") => {
             let mut cmd = pick(&body, &["space", "agent", "team", "skip"]);
@@ -853,6 +882,66 @@ fn route(req: &Req) -> (u16, Value) {
         _ => Err((404, json!({ "error": "no such route" }))),
     };
     result.unwrap_or_else(|e| e)
+}
+
+/// Only what's on the screen of a full-screen program.
+fn on_screen(t: &str) -> (u16, Value) {
+    control(json!({ "phone": "screen", "terminal": t, "lines": 300 }))
+}
+
+/// Turns the wheel in a program that scrolls itself, `times` times `steps` steps (up for more
+/// than 0), and answers its screen after each: the phone joins them into the history it reads.
+/// It stops when nothing moves any more.
+fn scroll(t: &str, steps: i64, times: usize) -> (u16, Value) {
+    let (code, mut last) = on_screen(t);
+    if code != 200 {
+        return (code, last);
+    }
+    if last["full"] != json!(true) {
+        return (400, json!({ "error": "this terminal doesn't scroll itself" }));
+    }
+    let mut screens = Vec::new();
+    for _ in 0..times {
+        let (code, e) = control(json!({ "phone": "wheel", "terminal": t, "steps": steps }));
+        if code != 200 {
+            return (code, e);
+        }
+        let next = settled(t, &last["text"]);
+        let moved = next["text"] != last["text"];
+        screens.push(next["text"].clone());
+        last = next;
+        if !moved {
+            break;
+        }
+    }
+    (200, json!({ "screens": screens, "cols": last["cols"], "rows": last["rows"] }))
+}
+
+fn back_to_newest(t: &str) -> (u16, Value) {
+    let (_, before) = on_screen(t);
+    let (code, e) = control(json!({ "phone": "wheel", "terminal": t }));
+    if code != 200 {
+        return (code, e);
+    }
+    settled(t, &before["text"]);
+    (200, json!({ "ok": true }))
+}
+
+/// The screen once it changed from `before` and stands still, or after a moment without a change.
+fn settled(t: &str, before: &Value) -> Value {
+    let began = Instant::now();
+    let mut seen = before.clone();
+    let mut still = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(12));
+        let (_, now) = on_screen(t);
+        still = if now["text"] == seen { still + 1 } else { 0 };
+        seen = now["text"].clone();
+        let changed = seen != *before;
+        if (changed && still >= 2) || began.elapsed() > Duration::from_millis(if changed { 700 } else { 320 }) {
+            return now;
+        }
+    }
 }
 
 /// These fields of what was sent, and no others.

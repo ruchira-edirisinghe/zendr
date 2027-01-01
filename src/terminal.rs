@@ -170,11 +170,28 @@ struct ProgramPadding {
     background: Option<Rgb>,
 }
 
+/// How long after a phone last read a terminal it still counts as open there. It reads about
+/// once a second; a slow relay can take a few.
+const PHONE_LEAVES: Duration = Duration::from_secs(12);
+
+/// A terminal open on a phone.
+struct Phone {
+    /// None: the phone shows it as wide as it is here.
+    size: Option<(u16, u16)>,
+    seen: Instant,
+    /// Wheel steps it went up in a full-screen program, to come back down by.
+    up: usize,
+}
+
 /// What the canvas closures need, shared outside the entity so prepaint can resize.
 struct Grid {
     padding: Option<ProgramPadding>,
     vt: Vt,
     fitted: (u16, u16),
+    /// A phone shows this terminal: what it's laid out for meanwhile, instead of the pane.
+    phone: Option<Phone>,
+    /// Someone used it here while a phone had it: the phone gets it back when it asks.
+    phone_taken: Option<Instant>,
     size_control: bool,
     leads: Option<bool>,
     core: Arc<Core>,
@@ -284,6 +301,8 @@ pub struct TerminalView {
     published_from_bottom: Option<u64>,
     _render_hold: Option<(Instant, Task<()>)>,
     _reader: Option<Task<()>>,
+    /// Waits for a phone to leave (phone_fit).
+    _phone: Option<Task<()>>,
 }
 
 thread_local! {
@@ -370,8 +389,9 @@ impl Grid {
     fn fit(&mut self, cols: u16, rows: u16, cell: Size<Pixels>, scale: f32) {
         self.cell = cell;
         self.scale = scale;
-        let changed = self.fitted != (cols, rows);
+        let changed = self.fitted != (cols, rows) && self.phone_size().is_none();
         self.fitted = (cols, rows);
+        let (cols, rows) = self.wanted();
         let dev = device_cell(cell, scale);
         self.refresh_theme(&vt::theme(), dev, (self.size_control && changed).then_some(self.fitted));
         self.ready_to_attach();
@@ -399,12 +419,66 @@ impl Grid {
     }
 
     fn show_fit(&self) -> bool {
-        self.leads == Some(false) && (self.vt.cols, self.vt.rows) != self.fitted
+        (self.leads == Some(false) || self.phone_size().is_some()) && (self.vt.cols, self.vt.rows) != self.fitted
+    }
+
+    /// The size the terminal should have: the phone's while it's open there, else the pane's.
+    fn wanted(&self) -> (u16, u16) {
+        self.phone_size().unwrap_or(self.fitted)
+    }
+
+    fn phone_size(&self) -> Option<(u16, u16)> {
+        self.phone.as_ref()?.size
+    }
+
+    fn lay_out(&mut self) {
+        let (cols, rows) = self.wanted();
+        if !self.size_control {
+            self.resize_vt(cols, rows);
+        }
+        self.request_fit();
+        if let Some(ch) = self.channel {
+            self.core.automatic_input(ch, &self.vt.take_replies());
+        }
+    }
+
+    /// The pane's own size again. `used`: someone here wants it, so the phone doesn't just take it back.
+    fn end_phone(&mut self, used: bool) {
+        if self.phone.is_none() {
+            return;
+        }
+        self.wheel_back();
+        self.phone = None;
+        self.phone_taken = used.then(Instant::now);
+        self.lay_out();
+    }
+
+    /// A full-screen program that scrolls itself by the wheel, and keeps its history to itself.
+    fn scrolls_itself(&self) -> bool {
+        self.vt.alt_screen() && self.vt.mouse_tracking()
+    }
+
+    /// Turns the wheel over the middle of it: up for more than 0.
+    fn wheel(&mut self, steps: i32) {
+        let Some(ch) = self.channel.filter(|_| self.scrolls_itself()) else { return };
+        let (cw, ch_px) = (f32::from(self.cell.width) * self.scale, f32::from(self.cell.height) * self.scale);
+        let size = (self.vt.cols as u32, self.vt.rows as u32, cw, ch_px);
+        let (x, y) = (cw * self.vt.cols as f32 / 2.0, ch_px * self.vt.rows as f32 / 3.0);
+        let out = scroll_mouse_bytes(&mut self.vt, point(0, steps), Modifiers::default(), x, y, size);
+        self.core.input(ch, &out);
+    }
+
+    /// Down to where the phone began, and a screen more in case it grew.
+    fn wheel_back(&mut self) {
+        let up = self.phone.as_mut().map_or(0, |p| std::mem::take(&mut p.up));
+        if up > 0 {
+            self.wheel(-((up + self.vt.rows as usize) as i32));
+        }
     }
 
     fn request_fit(&self) {
         if let Some(ch) = self.channel {
-            let (cols, rows) = self.fitted;
+            let (cols, rows) = self.wanted();
             self.core.resize(ch, cols, rows);
         }
     }
@@ -463,6 +537,8 @@ impl TerminalView {
                 padding: None,
                 vt: Vt::new(size_hint.0.max(2), size_hint.1.max(1)),
                 fitted: (size_hint.0.max(2), size_hint.1.max(1)),
+                phone: None,
+                phone_taken: None,
                 size_control: core.supports_size_control(),
                 leads: None,
                 core: core.clone(),
@@ -494,6 +570,7 @@ impl TerminalView {
             was_focused: false,
             focus_seen: false,
             pending_focus: false,
+            _phone: None,
             shown_in: Cell::new(0),
             typed_at: Cell::new(None),
             scrolled: point(0.0, 0.0),
@@ -536,7 +613,7 @@ impl TerminalView {
             let mut g = self.grid.borrow_mut();
             g.leads = None;
             g.size_control = core.supports_size_control();
-            let (cols, rows) = g.fitted;
+            let (cols, rows) = g.wanted();
             // The core repaints the whole screen (and history) on attach.
             let cell = device_cell(g.cell, g.scale);
             g.vt = Vt::new(cols, rows);
@@ -580,7 +657,8 @@ impl TerminalView {
                 g.ready_to_attach();
                 let cell = device_cell(g.cell, g.scale);
                 let facts = display_update(&mut g.told_display, &vt::theme(), cell).unwrap();
-                (g.fitted.0, g.fitted.1, facts)
+                let (cols, rows) = g.wanted();
+                (cols, rows, facts)
             }) else { return };
             let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, true) }).await;
             let Ok(Some(rx)) = this.update(cx, |this, cx| this.attached(attached, (cols, rows), cx)) else {
@@ -622,7 +700,7 @@ impl TerminalView {
                 self.lost = false;
                 let mut g = self.grid.borrow_mut();
                 // Replay uses the size requested by attach, not a newer pane layout.
-                if !attached.size_control && g.fitted != attached_size {
+                if !attached.size_control && g.wanted() != attached_size {
                     g.core.detach(attached.channel);
                     let core = g.core.clone();
                     drop(g);
@@ -636,7 +714,7 @@ impl TerminalView {
                     g.resize_vt(attached_size.0, attached_size.1);
                 }
                 let cell = device_cell(g.cell, g.scale);
-                let preference = (attached.size_control && g.fitted != attached_size).then_some(g.fitted);
+                let preference = (attached.size_control && g.wanted() != attached_size).then_some(g.wanted());
                 g.refresh_theme(&vt::theme(), cell, preference);
                 if std::mem::take(&mut self.pending_focus) {
                     g.core.focus(attached.channel, true);
@@ -934,6 +1012,7 @@ impl TerminalView {
         if let Some(ch) = g.channel
             && !bytes.is_empty()
         {
+            g.end_phone(true);
             g.vt.scroll_to_bottom();
             g.core.input(ch, bytes);
         }
@@ -1205,6 +1284,90 @@ impl TerminalView {
     pub fn styled_screen(&self, lines: usize) -> Option<(String, u16, u16)> {
         let g = self.grid.borrow();
         g.vt.styled_text(lines).map(|text| (text, g.vt.cols, g.vt.rows))
+    }
+
+    /// A phone shows this terminal at `cols` by `rows`: it's laid out for the phone until the phone
+    /// leaves, or someone types or clicks here. After that the phone has to `claim` it. Says
+    /// whether it has the phone's size.
+    pub fn phone_fit(&mut self, cols: u16, rows: u16, claim: bool, cx: &mut Context<Self>) -> bool {
+        let size = (cols.clamp(20, 300), rows.clamp(8, 200));
+        let mut g = self.grid.borrow_mut();
+        if claim || g.phone_taken.is_some_and(|at| at.elapsed() > PHONE_LEAVES) {
+            g.phone_taken = None;
+        } else if let Some(at) = &mut g.phone_taken {
+            // Still looking, and still without it.
+            *at = Instant::now();
+            drop(g);
+            self.phone_reads();
+            return false;
+        }
+        let was = g.phone_size();
+        drop(g);
+        self.phone_here(cx).size = Some(size);
+        if was != Some(size) {
+            self.grid.borrow_mut().lay_out();
+            cx.notify();
+        }
+        true
+    }
+
+    /// A phone still reads this terminal, in whatever size.
+    pub fn phone_reads(&mut self) {
+        if let Some(p) = &mut self.grid.borrow_mut().phone {
+            p.seen = Instant::now();
+        }
+    }
+
+    /// The phone this terminal is open on, from now on until it stops reading.
+    fn phone_here(&mut self, cx: &mut Context<Self>) -> std::cell::RefMut<'_, Phone> {
+        if self.grid.borrow().phone.is_none() {
+            self._phone = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    let open = this.update(cx, |this, cx| {
+                        let mut g = this.grid.borrow_mut();
+                        let open = g.phone.as_ref().is_some_and(|p| p.seen.elapsed() < PHONE_LEAVES);
+                        if !open {
+                            g.end_phone(false);
+                            cx.notify();
+                        }
+                        open
+                    });
+                    if !matches!(open, Ok(true)) {
+                        break;
+                    }
+                }
+            }));
+        }
+        std::cell::RefMut::map(self.grid.borrow_mut(), |g| {
+            let p = g.phone.get_or_insert(Phone { size: None, seen: Instant::now(), up: 0 });
+            p.seen = Instant::now();
+            p
+        })
+    }
+
+    /// A phone left this terminal.
+    pub fn phone_left(&mut self, cx: &mut Context<Self>) {
+        let mut g = self.grid.borrow_mut();
+        g.phone_taken = None;
+        g.end_phone(false);
+        cx.notify();
+    }
+
+    /// A phone scrolls a full-screen program, as the wheel does here: up for more than 0. None:
+    /// back to the newest.
+    pub fn phone_wheel(&mut self, steps: Option<i32>, cx: &mut Context<Self>) {
+        let Some(steps) = steps else { return self.grid.borrow_mut().wheel_back() };
+        {
+            let mut p = self.phone_here(cx);
+            p.up = p.up.saturating_add_signed(steps as isize);
+        }
+        self.grid.borrow_mut().wheel(steps);
+    }
+
+    /// Whether what runs here scrolls itself (see `Grid::scrolls_itself`).
+    pub fn scrolls_itself(&self) -> bool {
+        self.grid.borrow().scrolls_itself()
     }
 
     fn selection_changed(&mut self, cx: &mut Context<Self>) {
@@ -3629,6 +3792,7 @@ impl Render for TerminalView {
             }
         }
         let show_fit = self.grid.borrow().show_fit();
+        let on_phone = self.grid.borrow().phone_size().is_some();
         let cell = cell_size(window);
         let hover = self.grid.borrow().hover;
         let found = match hover.filter(|_| link_mods(&window.modifiers())) {
@@ -3706,6 +3870,7 @@ impl Render for TerminalView {
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                 this.focus.focus(window, cx);
+                this.grid.borrow_mut().end_phone(true);
                 this.grid.borrow().request_fit();
                 cx.notify();
                 if link_mods(&ev.modifiers) && this.click_link(ev.position, cx) { return; }
@@ -3793,8 +3958,17 @@ impl Render for TerminalView {
                         (grid.frame_for_padding(), content, foreign)
                     },
                     move |bounds, (frame, content, foreign), window, cx| {
+                        // Taller than the pane (a phone's): what it says last shows, where the newest is.
+                        let (over, cell) = {
+                            let g = grid_paint.borrow();
+                            let shown = grid_size(bounds.size, g.cell).1;
+                            let says = |y: &u16| g.vt.viewport_row(*y).is_some_and(|r| r.iter().any(|c| !matches!(c.text.as_str(), "" | " ")));
+                            let over = if foreign && g.vt.rows > shown { (shown..g.vt.rows).rev().find(says).map_or(0, |y| y + 1 - shown) } else { 0 };
+                            (over, g.cell)
+                        };
+                        let at = Bounds::new(point(content.origin.x, content.origin.y - cell.height * f32::from(over)), size(content.size.width, content.size.height + cell.height * f32::from(over)));
                         window.with_content_mask(Some(ContentMask { bounds: content }), |window| {
-                            paint_grid(content, &grid_paint, focused, frame, window, cx);
+                            paint_grid(at, &grid_paint, focused, frame, window, cx);
                         });
                         if foreign {
                             paint_size_hatch(bounds, content, window);
@@ -3891,7 +4065,7 @@ impl Render for TerminalView {
                                 .text_color(color("foreground"))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(div().flex_none().size(px(6.0)).rounded_full().bg(color("accent")))
-                                .child(div().min_w_0().truncate().child("Another client is controlling this pane"))
+                                .child(div().min_w_0().truncate().child(if on_phone { "Open on your phone" } else { "Another client is controlling this pane" }))
                                 .child(
                                     div()
                                         .id("fit-terminal")
@@ -3903,9 +4077,11 @@ impl Render for TerminalView {
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.focus.focus(window, cx);
+                                            this.grid.borrow_mut().end_phone(true);
                                             this.grid.borrow().request_fit();
+                                            cx.notify();
                                         }))
-                                        .child("Click to fit"),
+                                        .child(if on_phone { "Use it here" } else { "Click to fit" }),
                                 ),
                         ),
                 )
@@ -4282,6 +4458,49 @@ mod tests {
             terminal.ingest([super::Stream::SizeControl { cols: 110, rows: 30, leads: true }], cx);
             assert_eq!(terminal.dimensions(), (110, 30));
         });
+    }
+
+    #[gpui::test]
+    fn a_phone_has_its_own_size_until_it_leaves_or_someone_types_here(cx: &mut gpui::TestAppContext) {
+        use gpui::*;
+        use super::{PHONE_LEAVES, TerminalView};
+        use std::time::{Duration, Instant};
+
+        let terminal = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (120, 40), cx));
+        terminal.update(cx, |terminal, _| terminal.fit(114, 30, size(px(8.), px(18.)), 1.));
+        cx.run_until_parked();
+        terminal.update(cx, |terminal, cx| {
+            assert!(terminal.phone_fit(50, 60, false, cx));
+            assert_eq!(terminal.dimensions(), (50, 60));
+            // The pane changes here: the phone's size stays, and this one comes after it.
+            terminal.fit(100, 28, size(px(8.), px(18.)), 1.);
+            assert_eq!(terminal.dimensions(), (50, 60));
+            terminal.phone_left(cx);
+            assert_eq!(terminal.dimensions(), (100, 28));
+
+            // Used here: it's this pane's again, and a phone that only reads doesn't take it.
+            assert!(terminal.phone_fit(50, 60, false, cx));
+            terminal.grid.borrow_mut().end_phone(true);
+            assert_eq!(terminal.dimensions(), (100, 28));
+            assert!(!terminal.phone_fit(50, 60, false, cx));
+            assert_eq!(terminal.dimensions(), (100, 28));
+            assert!(terminal.phone_fit(50, 60, true, cx), "it asked for it");
+            assert_eq!(terminal.dimensions(), (50, 60));
+            // No phone is that small or that large.
+            assert!(terminal.phone_fit(1, 5000, false, cx));
+            assert_eq!(terminal.dimensions(), (20, 200));
+        });
+        // Still reading: it keeps the size. Silent for a while: it's gone.
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        terminal.update(cx, |terminal, _| {
+            assert_eq!(terminal.dimensions(), (20, 200));
+            let long_ago = Instant::now().checked_sub(PHONE_LEAVES + Duration::from_secs(1)).unwrap();
+            terminal.grid.borrow_mut().phone.as_mut().unwrap().seen = long_ago;
+        });
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        terminal.read_with(cx, |terminal, _| assert_eq!(terminal.dimensions(), (100, 28)));
     }
 
     #[gpui::test]
