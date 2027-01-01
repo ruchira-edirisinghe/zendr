@@ -12,6 +12,14 @@ foreach ($mod in Get-ChildItem -Directory (Join-Path $PSScriptRoot "mods")) {
     Copy-Item -LiteralPath $mod.FullName -Destination $to -Recurse
     Write-Host "mod     $($mod.Name)"
 }
+# Claude Code's own mods: every terminal opened from now on starts Claude Code with them.
+New-Item -ItemType Directory -Force (Join-Path $config "claude") | Out-Null
+foreach ($mod in Get-ChildItem -Directory (Join-Path $PSScriptRoot "claude")) {
+    $to = Join-Path $config "claude\$($mod.Name)"
+    if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to -Recurse -Force }
+    Copy-Item -LiteralPath $mod.FullName -Destination $to -Recurse
+    Write-Host "claude  $($mod.Name)"
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "layouts\main-review.json") -Destination (Join-Path $config "layouts\main-review.json") -Force
 Write-Host "layout  main-review"
 

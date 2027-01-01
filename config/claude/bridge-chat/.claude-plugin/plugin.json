@@ -1,0 +1,5 @@
+{
+  "name": "zendr-bridge-chat",
+  "version": "0.1.0",
+  "description": "Draws the messages sessions send each other over the session bridge as chat bubbles"
+}

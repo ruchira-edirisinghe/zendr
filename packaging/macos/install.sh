@@ -60,13 +60,19 @@ ln -sf "$apps/Zendr.app/Contents/MacOS/Zendr" "$bin/zendr"
 
 # 3. Zendr's mods, layout and add-ons (mods with the same names are replaced; yours stay).
 config="$HOME/.config/herdr-app"
-mkdir -p "$config/mods" "$config/layouts"
+mkdir -p "$config/mods" "$config/layouts" "$config/claude"
 for mod in "$here"/config/mods/*/; do
   name=$(basename "$mod")
   rm -rf "$config/mods/$name"
   cp -R "$mod" "$config/mods/$name"
 done
 say "mods    $(ls -d "$here"/config/mods/*/ | wc -l | tr -d ' ')"
+# Claude Code's own mods: every terminal opened from now on starts Claude Code with them.
+for mod in "$here"/config/claude/*/; do
+  name=$(basename "$mod")
+  rm -rf "$config/claude/$name"
+  cp -R "$mod" "$config/claude/$name"
+done
 cp "$here/config/layouts/main-review.json" "$config/layouts/main-review.json"
 rm -rf "$config/addons"
 cp -R "$here/config/addons" "$config/addons"

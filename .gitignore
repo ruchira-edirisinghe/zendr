@@ -1,1 +1,3 @@
 dist/
+# Claude Code writes its types into a mod it loads
+config/claude/*/.claude-plugin/types/
