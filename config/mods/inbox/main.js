@@ -6,8 +6,8 @@
 // (Ctrl+Shift+I); without a "side" drawer in the layout it opens as a popup instead.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run, theme, shared, setShared, appHome, readTextFile, writeTextFile, hc } from "herdr";
-import { row, tile, primary, outline, iconButton as roundButton, panelHead, section, empty, arrive, replyChips } from "./ui.js";
+import { props, closeOverlay, run, theme, shared, setShared, appHome, readTextFile, writeTextFile } from "herdr";
+import { row, tile, primary, outline, iconButton as roundButton, panelHead, section, empty, arrive, replyChips, repliesOf, giveAnswer } from "./ui.js";
 
 const icon = (name) => `mods/inbox/${name}.svg`;
 // Every kind says itself in words and an icon, not by colour alone.
@@ -97,7 +97,7 @@ export default class Inbox extends View {
   // Something waiting on you: a card you act on, with the answers it offers.
   card(t, e, i) {
     const k = KINDS[kindOf(e)], color = t[k.color] ?? t.accent, more = detail(e);
-    const replies = e.terminal ? (shared("agents.answers") ?? {})[e.terminal] ?? [] : [];
+    const replies = repliesOf(e.terminal);
     const ask = (shared("agents.summaries") ?? {})[e.terminal];
     const read = () => setLog((log) => log.map((x) => (x.id === e.id ? { ...x, read: true } : x)));
     return arrive(row(t, `inbox-card-${e.id}`).p(14).gap(12).bg(t.selected).border_color(color + "b0")
@@ -107,7 +107,7 @@ export default class Inbox extends View {
           .child(h_flex().gap(8).child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(headline(e))).child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(e.at))))
           .child(div().truncate().text_size(12).text_color(color).child([k.label, who(e)].filter(Boolean).join(" · ")))))
       .when(Boolean(more || ask), (el) => el.child(div().text_size(12.5).line_height("18px").text_color(t.muted).child(cut(more || ask, 200))))
-      .when(replies.length > 0, (el) => el.child(replyChips(t, `inbox-answer-${e.id}`, replies, (id) => { hc(["keys", e.terminal, id]).catch(() => {}); read(); })))
+      .when(replies.length > 0, (el) => el.child(replyChips(t, `inbox-answer-${e.id}`, replies, (id) => { giveAnswer(e.terminal, id).catch(() => {}); read(); })))
       .child(h_flex().gap(8)
         .child(div().flex_1().child(primary(t, `inbox-go-${e.id}`, "Go to it", () => open(e), { height: 36 })))
         .child(outline(t, `inbox-dismiss-${e.id}`, "Dismiss", read, { height: 36, tip: "Mark it read and move it down" }))), i);

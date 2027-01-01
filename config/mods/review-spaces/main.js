@@ -12,7 +12,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState } from "gpui-base";
 import { spaces, machines, panes, terminals, agents, run, openOverlay, closeOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
-import { CARD, HUES, STRIP, shellTitle, ink, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips } from "./ui.js";
+import { CARD, HUES, STRIP, shellTitle, ink, find, row, tile, pic, fact, state, since, textTabs, well, iconButton, boneRows, empty, outline, arrive, WORDS, replyChips, askOf, repliesOf, giveAnswer } from "./ui.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < STRIP;
@@ -270,19 +270,23 @@ export default class Spaces extends View {
     try {
       let changed = false;
       for (const a of agents()) {
-        const key = `${a.status}:${a.seq}`;
+        // One question can follow another without the state moving.
+        const key = `${a.status}:${a.seq}:${a.status === "blocked" ? Date.now() : 0}`;
         if (this.summaries[a.address]?.key === key) continue;
         const r = await hc(["read", a.address, "--lines", "80"]).catch(() => null);
-        const text = r?.code === 0 ? summarize(r.stdout, a.status) : null;
+        const ask = r?.code !== 0 ? null : a.status === "blocked" ? askOf(r.stdout) : null;
+        const text = (r?.code === 0 ? summarize(r.stdout, a.status) : null) ?? ask?.title ?? null;
         const options = r?.code === 0 && a.status === "blocked" ? answers(r.stdout) : [];
         const was = this.summaries[a.address];
-        if (text !== (was?.text ?? null) || JSON.stringify(options) !== JSON.stringify(was?.options ?? [])) changed = true;
-        this.summaries[a.address] = { key, text, options };
+        if (text !== (was?.text ?? null) || JSON.stringify(ask) !== JSON.stringify(was?.ask ?? null) || JSON.stringify(options) !== JSON.stringify(was?.options ?? [])) changed = true;
+        this.summaries[a.address] = { key, text, options, ask };
       }
       if (changed) {
         setShared("agents.summaries", Object.fromEntries(Object.entries(this.summaries).map(([k, v]) => [k, v.text])));
         setShared("agents.answers", Object.fromEntries(Object.entries(this.summaries).filter(([, v]) => v.options.length)
           .map(([k, v]) => [k, v.options.map(o => ({ ...o, label: shortAnswer(o.text) }))])));
+        setShared("agents.asks", Object.fromEntries(Object.entries(this.summaries).filter(([, v]) => v.ask)
+          .map(([k, { ask }]) => [k, ask.options ? { ...ask, options: ask.options.map(o => ({ ...o, label: shortAnswer(o.text) })) } : ask])));
         cx.notify();
       }
     } finally { this.reading = false; }
@@ -325,7 +329,7 @@ export default class Spaces extends View {
     const said = summary ?? (agent ? prog?.name : [prog?.name && prog.name !== name ? prog.name : null, folder].filter(Boolean).join(" · "));
     const away = this.view === "agents" ? w.name : null;
     const busy = status === "working" || status === "blocked" || status === "done";
-    const replies = status === "blocked" && address ? (shared("agents.answers") ?? {})[address] ?? [] : [];
+    const replies = status === "blocked" ? repliesOf(address) : [];
     const place = on && !dense ? where(w, panes()) : null, g = place ? this.git[place] : null, stat = place ? this.stats[place] : null;
     const ports = on && !dense && feature("space_details") ? this.ports[w.id] ?? [] : [];
     const facts = [
@@ -367,7 +371,7 @@ export default class Spaces extends View {
             .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted)
               .child([away, said || (busy ? "" : WORDS[status] || "Terminal")].filter(Boolean).join(" · ")))))))
       .when(facts.length > 0, el => el.child(v_flex().gap(7).pt(1).children(facts)))
-      .when(replies.length > 0, el => el.child(replyChips(t, `answer-${address}`, replies, (id) => { hc(["keys", address, id]).catch(() => {}); })));
+      .when(replies.length > 0, el => el.child(replyChips(t, `answer-${address}`, replies, (id) => { giveAnswer(address, id).catch(() => {}); })));
   }
 
   matches(...texts) { return !this.query || texts.some(x => (x ?? "").toLowerCase().includes(this.query)); }

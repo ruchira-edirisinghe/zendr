@@ -4,7 +4,7 @@
 // (a mod can't import another's files).
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
-import { shared } from "herdr";
+import { hc, shared } from "herdr";
 
 // Corners: a card, a control inside one, a small mark.
 export const CARD = 14, CONTROL = 10, MARK = 8;
@@ -118,7 +118,50 @@ export function replyTone(t, text, i = 0) {
   return t[REPLY_HUES[i % REPLY_HUES.length]];
 }
 export const replyChips = (t, id, options, pick, height = 34) => chips(t, id,
-  options.map((o, i) => ({ id: o.id, label: o.label, tip: `${o.text} (presses ${o.id} in the terminal)`, tone: replyTone(t, o.text, i) })), null, pick, height, true);
+  options.map((o, i) => ({ id: o.id, label: o.label, tip: `${o.text} (${String(o.id).startsWith("menu:") ? "chooses it" : `presses ${o.id}`} in the terminal)`, tone: replyTone(t, o.text, i) })), null, pick, height, true);
+
+// What an agent asks, off its screen: what it says above the choices, and the choices. Some are
+// numbered (their digit answers); others only have a mark on one, moved with the arrows.
+const CHOICE = /^([\s│|]*)([❯›▶]\s+)?(?:([1-9])[.)]\s+)?(\S.*?)[\s│|]*$/u, RULE = /[─━╌]{12,}/;
+export function askOf(screen) {
+  const lines = String(screen).split(/\r?\n/).map((l) => l.trimEnd()).slice(-60);
+  let mark = -1;
+  lines.forEach((l, i) => { if (/^[\s│|]*[❯›▶]\s+\S/u.test(l) && (/^[\s│|]*[❯›▶]\s+[1-9][.)]\s/u.test(l) || lines.slice(i + 1, i + 12).some((x) => /enter to (confirm|select)|esc to (cancel|exit)/i.test(x)))) mark = i; });
+  if (mark < 0) return null;
+  const column = (l) => { const m = CHOICE.exec(l); return m ? m[1].length + (m[2]?.length ?? 0) : -1; }, at = column(lines[mark]);
+  const options = [];
+  let top = mark, selected = 0;
+  while (top > 0 && lines[top - 1].trim() && !RULE.test(lines[top - 1]) && column(lines[top - 1]) >= at) top--;
+  for (let i = top; i < lines.length && lines[i].trim() && !RULE.test(lines[i]); i++) {
+    if (column(lines[i]) !== at) continue; // a choice's own second line
+    const m = CHOICE.exec(lines[i]);
+    if (i === mark) selected = options.length;
+    options.push({ id: m[3] ?? `menu:${m[4]}`, text: m[4] });
+  }
+  if (options.length < 2) return null;
+  let from = top;
+  while (from > 0 && top - from < 24 && !RULE.test(lines[from - 1])) from--;
+  const said = lines.slice(from, top).map((l) => l.replace(/^[\s│|]+|[\s│|]+$/gu, "")).filter(Boolean);
+  return { title: said[0] ?? null, lines: said.slice(1, 13), options: options.slice(0, 6), selected };
+}
+// The answers an agent waits for, whichever way it lists them (mods/review-spaces reads them).
+export const repliesOf = (address) => (address && ((shared("agents.answers") ?? {})[address] ?? (shared("agents.asks") ?? {})[address]?.options)) || [];
+// Gives one. A choice without a number is reached with the arrows, and entered only once the
+// screen shows the mark on it.
+export async function giveAnswer(address, id) {
+  if (!String(id).startsWith("menu:")) return (await hc(["keys", address, String(id)])).code === 0;
+  for (let tries = 0, moved = null; tries < 14; tries++) {
+    const r = await hc(["read", address, "--lines", "60"]), ask = r.code === 0 ? askOf(r.stdout) : null;
+    const to = ask?.options.findIndex((o) => o.id === id) ?? -1;
+    if (to < 0) return false;
+    if (to === ask.selected) return (await hc(["keys", address, "enter"])).code === 0;
+    // Pressed already and not drawn yet: look again before pressing more.
+    if (moved === ask.selected && tries % 4) continue;
+    moved = ask.selected;
+    await hc(["keys", address, ...Array(Math.abs(to - ask.selected)).fill(to > ask.selected ? "down" : "up")]);
+  }
+  return false;
+}
 
 // The one main button of a place: white, the full width unless told otherwise.
 export const primary = (t, id, label, fn, { height = 42, off = false, icon = null, busy = false } = {}) => h_flex().id(id).role("button").h(height).px(18).gap(8).items_center().justify_center().rounded(CONTROL)

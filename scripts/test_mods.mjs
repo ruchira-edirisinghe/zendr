@@ -6,9 +6,11 @@ import assert from "node:assert/strict";
 
 const NAMES = ["agents", "hc", "notify", "panes", "shared", "setShared", "readTextFile"];
 const stub = `data:text/javascript,${encodeURIComponent(NAMES.map((n) => `export const ${n} = (...a) => globalThis.herdr.${n}(...a);`).join("\n"))}`;
-register(`data:text/javascript,${encodeURIComponent(`export async function resolve(s, c, next) { return s === "herdr" ? { url: ${JSON.stringify(stub)}, shortCircuit: true } : next(s, c); }
+const drawing = "data:text/javascript,export const div = null, svg = null, image = null, v_flex = null, h_flex = null, Input = null;";
+register(`data:text/javascript,${encodeURIComponent(`export async function resolve(s, c, next) { return s === "herdr" ? { url: ${JSON.stringify(stub)}, shortCircuit: true } : s.startsWith("gpui") ? { url: ${JSON.stringify(drawing)}, shortCircuit: true } : next(s, c); }
 export async function load(u, c, next) { return u.includes("/config/mods/") ? next(u, { ...c, format: "module" }) : next(u, c); }`)}`);
 const { Queue } = await import("../config/mods/review-tabs/queue.js");
+const ui = await import("../config/mods/hub/ui.js");
 const { readTasks, vscodeTasks, makeTargets, plain } = await import("../config/mods/commands/tasks.js");
 
 let state, sent, told, status, open, answer;
@@ -109,4 +111,46 @@ test("VS Code's tasks, comments and all", () => {
   assert.equal(list[0].first, true);
   assert.equal(JSON.parse(plain('{"a":"x, ]",}')).a, "x, ]");
   assert.deepEqual(makeTargets("a b: c\n.PHONY: all\nall: a\n"), ["all"]);
+});
+
+// ui.js: what an agent asks, read off its screen. It draws with gpui-kit, a stand-in here.
+const TRUST = (at) => ["─".repeat(80), " Trust this folder?", "", " C:\\work\\coordinator", "", " Files here can run code without asking. Learn more", "",
+  ` ${at === 0 ? "❯" : " "} No, exit`, ` ${at === 1 ? "❯" : " "} Yes, I trust this folder`, "", " enter to confirm · esc to cancel", ""].join("\n");
+const NUMBERED = ["● Running the tests", "", "─".repeat(80), " Bash command", "", "   npm test -- cart", "   Run the cart tests", "", " Do you want to proceed?",
+  " ❯ 1. Yes", "   2. Yes, and don't ask again for npm test", "   3. No", "", " Esc to cancel · Tab to amend"].join("\n");
+
+test("a question without numbers: its choices, and which one is marked", () => {
+  const ask = ui.askOf(TRUST(1));
+  assert.equal(ask.title, "Trust this folder?");
+  assert.deepEqual(ask.lines, ["C:\\work\\coordinator", "Files here can run code without asking. Learn more"]);
+  assert.deepEqual(ask.options.map((o) => o.text), ["No, exit", "Yes, I trust this folder"]);
+  assert.equal(ask.selected, 1);
+});
+
+test("a numbered question answers by its digits", () => {
+  const ask = ui.askOf(NUMBERED);
+  assert.equal(ask.title, "Bash command");
+  assert.deepEqual(ask.options.map((o) => o.id), ["1", "2", "3"]);
+  assert.equal(ask.lines.at(-1), "Do you want to proceed?");
+});
+
+test("the box you type in isn't a question", () => {
+  const line = "─".repeat(80);
+  assert.equal(ui.askOf(["● Done.", "", line, "❯ Try \"fix lint errors\"", line, "  ⏵⏵ auto mode on (shift+tab to cycle)"].join("\n")), null);
+});
+
+test("a choice is entered only once the mark is on it", async () => {
+  let at = 0; const pressed = [];
+  herdr.hc = async ([verb, , ...keys]) => {
+    if (verb === "read") return { code: 0, stdout: TRUST(at) };
+    for (const k of keys) { pressed.push(k); if (k === "down") at = 1; if (k === "up") at = 0; }
+    return { code: 0 };
+  };
+  assert.equal(await ui.giveAnswer("t1", "menu:Yes, I trust this folder"), true);
+  assert.deepEqual(pressed, ["down", "enter"]);
+  pressed.length = 0;
+  assert.equal(await ui.giveAnswer("t1", "menu:Something else"), false);
+  assert.deepEqual(pressed, []);
+  await ui.giveAnswer("t1", "2");
+  assert.deepEqual(pressed, ["2"]);
 });
