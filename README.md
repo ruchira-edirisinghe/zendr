@@ -324,7 +324,7 @@ Closing the window asks whether to **keep Zendr by the clock** or **close it com
 
 ### Zendr on your phone
 
-<p align="center"><img src="docs/screens/phone.webp" alt="Zendr for Android: sessions, a terminal, the hub and alerts" width="100%"></p>
+<p align="center"><img src="docs/screens/phone.webp" alt="Zendr for Android: sessions, a question in a terminal, and the session chat, dark and light" width="100%"></p>
 
 The **Zendr app for Android** is your computer's Zendr in your pocket: the same sessions, spaces, colours, questions, queue and inbox. It follows the computer as things change, and what you do on one shows on the other.
 
