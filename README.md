@@ -5,6 +5,8 @@
 <p align="center">
   <a href="https://github.com/ruchira-edirisinghe/zendr/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/ruchira-edirisinghe/zendr?label=download&color=3fae6a&style=for-the-badge"></a>
   <img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-5b8def?style=for-the-badge&logo=windows">
+  <img alt="macOS on Apple silicon" src="https://img.shields.io/badge/macOS-Apple%20silicon-6b7280?style=for-the-badge&logo=apple">
+  <img alt="Android app" src="https://img.shields.io/badge/Android-app-3ddc84?style=for-the-badge&logo=android&logoColor=white">
   <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-8b7cf6?style=for-the-badge"></a>
   <a href="https://herdr.dev"><img alt="Made from Herdr" src="https://img.shields.io/badge/made%20from-Herdr-e3814f?style=for-the-badge"></a>
 </p>
@@ -24,11 +26,22 @@ Terminals that keep running when the window closes.</p>
 
 ---
 
-<p align="center"><img src="docs/screens/overview.webp" alt="Zendr: the Sessions list, the toolbar, a terminal and the notifications drawer" width="100%"></p>
+<p align="center"><img src="docs/screens/overview.webp" alt="Zendr: the Sessions list, the toolbar, a terminal with a question, and the Hub" width="100%"></p>
 
 You start three Claude Code sessions, a Codex run and a dev server. An hour later one agent is waiting on a yes/no question in a tab you forgot about, one has finished, and the server is still on port 5173. **Zendr shows you all of it at a glance.** The sidebar lists every session and says what each one is doing. The toolbar tells you how many need you. One click takes you there.
 
-Zendr is a desktop app for Windows, built from **[Herdr](https://herdr.dev)**. It runs natively on both **x64** and **ARM64** (Snapdragon, Surface Pro X and friends).
+Zendr is a desktop app for **Windows** and **Mac**, built from **[Herdr](https://herdr.dev)**, with an **Android app** that shows the same sessions. On Windows it runs natively on both **x64** and **ARM64** (Snapdragon, Surface Pro X and friends).
+
+### ✨ New in 0.3
+
+- **A new look** everywhere, with one set of icons, light and dark.
+- **The Hub**: a coordinator at the top, every agent below it, and [what they say to each other as a chat](#the-hub-a-coordinator-for-your-agents).
+- **The phone app, rebuilt**: terminals fit the phone's width, you swipe to the start and back, and questions have buttons. It [works away from home without Tailscale](#zendr-on-your-phone).
+- **Pictures from the clipboard** paste into a terminal.
+- **Add-ons**: the Herdr community gallery and VS Code's extensions, off until you want them: see [Community add-ons](#community-add-ons-off-until-you-want-them).
+- **Built on Herdr 0.1.21.**
+
+The [release notes](https://github.com/ruchira-edirisinghe/zendr/releases/latest) have the whole list.
 
 ## 📦 Install
 
@@ -184,7 +197,7 @@ A pane whose agent needs you also gets an **attention ring**: a tinted header wi
 
 ### The hub: a coordinator for your agents
 
-<img src="docs/screens/hub.webp" alt="The hub" width="340" align="right">
+<img src="docs/screens/hub.webp" alt="The Hub: the coordinator, and a card for each agent" width="340" align="right">
 
 Running several agents on one job? The **Hub** drawer shows them together, with the **coordinator** apart at the top.
 
@@ -195,6 +208,10 @@ Below the coordinator are two tabs. **Agents** has every agent's card. **Chat** 
 The same messages are chat bubbles inside Claude Code's own terminal too: another session's on the left, this one's on the right. Only bridge messages look like that; everything else in the terminal stays as it is. Terminals opened after installing Zendr have it, so restart a Claude Code that was already running.
 
 <br clear="right">
+
+<p align="center"><img src="docs/screens/chat.webp" alt="The Hub's Chat tab: what the coordinator and the agents said to each other, as chat bubbles" width="340"></p>
+
+<p align="center"><img src="docs/screens/bubbles.webp" alt="Two bridge messages in Claude Code's terminal: a question on the left, this session's reply on the right" width="90%"></p>
 
 ```mermaid
 flowchart LR
