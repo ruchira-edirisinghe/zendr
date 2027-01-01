@@ -1,5 +1,6 @@
 package dev.zendr.companion
 
+import androidx.compose.ui.draw.rotate
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.Crossfade
@@ -37,9 +38,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
@@ -173,8 +171,8 @@ fun AnswerChips(answers: List<Answer>, modifier: Modifier = Modifier, full: Bool
             horizontalArrangement = if (full) Arrangement.Start else Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {
             if (full) {
-                Text(a.key, color = c, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp, end = 12.dp))
-                Text(a.text, color = c, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (a.numbered) Text(a.key, color = c, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp, end = 12.dp))
+                Text(a.text, color = c, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (a.numbered) 0.dp else 4.dp))
             } else {
                 Text(a.label, color = c, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -212,14 +210,14 @@ private fun mark(app: String?): Pair<String, Color> = when (app) {
     "gemini", "antigravity" -> "" to Color(0xFF4F7FE8)
     "opencode" -> "oc" to Color(0xFF565E6B)
     "amp" -> "A" to Color(0xFFD9484D)
-    "pi" -> "π" to Color(0xFF6D5BD0)
-    "cursor-agent", "cursor" -> "▲" to Color(0xFF41464F)
-    "copilot", "github-copilot" -> "◉" to Color(0xFF7447C9)
+    "pi" -> "Pi" to Color(0xFF6D5BD0)
+    "cursor-agent", "cursor" -> "" to Color(0xFF41464F)
+    "copilot", "github-copilot" -> "" to Color(0xFF7447C9)
     null, "" -> "" to Color(0xFF3E4A5A)
     else -> app.take(1).uppercase() to Color(0xFF4E5D94)
 }
 
-/** The marks that are drawn: Claude's burst, Codex's rings, Gemini's star, a shell's prompt. */
+/** The marks that are drawn: Claude's burst, Codex's rings, Gemini's star. The others are icons or letters. */
 @Composable
 private fun Mark(app: String?, size: Dp) = Canvas(Modifier.size(size)) {
     val s = this.size.minDimension
@@ -248,10 +246,6 @@ private fun Mark(app: String?, size: Dp) = Canvas(Modifier.size(size)) {
             },
             ink,
         )
-        else -> {
-            drawPath(Path().apply { moveTo(s * 0.12f, s * 0.24f); lineTo(s * 0.4f, s * 0.5f); lineTo(s * 0.12f, s * 0.76f) }, ink, style = Stroke(s * 0.12f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawLine(ink, Offset(s * 0.54f, s * 0.78f), Offset(s * 0.9f, s * 0.78f), s * 0.12f, StrokeCap.Round)
-        }
     }
 }
 
@@ -264,7 +258,13 @@ fun AppBadge(app: String?, size: Dp = 42.dp, status: String? = null, on: Color =
             Modifier.size(size).background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.12f).compositeOver(tile), tile)), RoundedCornerShape(size * 0.3f)),
             contentAlignment = Alignment.Center,
         ) {
-            if (letters.isEmpty()) Mark(app, size * 0.56f) else Text(
+            val icon = when (app) {
+                "cursor-agent", "cursor" -> Glyphs.Pointer
+                "copilot", "github-copilot" -> Glyphs.Bot
+                null, "" -> Glyphs.Prompt
+                else -> null
+            }
+            if (icon != null) Icon(icon, null, tint = Color.White, modifier = Modifier.size(size * 0.54f)) else if (letters.isEmpty()) Mark(app, size * 0.56f) else Text(
                 letters, color = Color.White, fontWeight = FontWeight.Bold, fontFamily = if (app == null) Mono else Sans,
                 fontSize = (size.value * if (letters.length > 1) 0.36f else 0.46f).sp, lineHeight = (size.value * 0.6f).sp,
             )
@@ -304,7 +304,7 @@ fun Bar(title: String, sub: (@Composable () -> Unit)? = null, onBack: (() -> Uni
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).heightIn(min = 60.dp).padding(start = if (onBack != null) 4.dp else 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = tones.text) }
+        if (onBack != null) IconButton(onClick = onBack) { Icon(Glyphs.Back, "Back", tint = tones.text) }
         Column(Modifier.weight(1f).padding(horizontal = if (onBack != null) 4.dp else 0.dp)) {
             Text(
                 title, fontSize = if (onBack != null) 19.sp else 25.sp, lineHeight = if (onBack != null) 24.sp else 31.sp, fontWeight = FontWeight.Bold,
@@ -387,19 +387,17 @@ fun ToggleRow(title: String, detail: String? = null, icon: ImageVector? = null, 
 }
 
 @Composable
-fun Chevron() = Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = tones.dim, modifier = Modifier.size(20.dp))
+fun Chevron() = Icon(Glyphs.Next, null, tint = tones.dim, modifier = Modifier.size(20.dp))
 
 /** A hair between lines, from where their words start. */
 @Composable
 fun Line(start: Dp = 63.dp) = Box(Modifier.fillMaxWidth().padding(start = start).height(1.dp).background(tones.line.copy(alpha = 0.7f)))
 
-/** The computer app's turning mark, for something under way. */
+/** Something under way: a ring that turns. */
 @Composable
 fun Turner(color: Color = tones.accent, size: Dp = 18.dp) {
-    val at = turning(720)
-    Box(Modifier.size(size + 2.dp), contentAlignment = Alignment.Center) {
-        Text(TURNS[(at * TURNS.length).toInt() % TURNS.length].toString(), color = color, fontFamily = Mono, fontSize = size.value.sp, lineHeight = size.value.sp)
-    }
+    val at = turning(820)
+    Icon(Glyphs.Turning, null, tint = color, modifier = Modifier.size(size).rotate(at * 360f))
 }
 
 /** A bone: where something is going to be, with a light passing over it. */

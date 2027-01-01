@@ -1,5 +1,7 @@
 package dev.zendr.companion
 
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.rotate
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.animateFloatAsState
@@ -87,8 +89,8 @@ fun Preloader(show: Boolean, steps: List<Step>, onOver: () -> Unit) {
                 val name = "zendr"
                 val typed = ((now - 0.2f) / 0.085f).toInt().coerceIn(0, name.length)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("❯", fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = t.done)
-                    Spacer(Modifier.width(12.dp))
+                    Icon(Glyphs.Next, null, tint = t.done, modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(name.take(typed), fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = t.text)
                     Spacer(Modifier.width(3.dp))
                     val caret = typed < name.length || (now * 1.9f).toInt() % 2 == 0
@@ -103,10 +105,9 @@ fun Preloader(show: Boolean, steps: List<Step>, onOver: () -> Unit) {
                     steps.forEachIndexed { i, s ->
                         val there = ((now - 0.35f - i * 0.12f) / 0.22f).coerceIn(0f, 1f)
                         Row(Modifier.alpha(there).padding(start = (8 * (1 - there)).dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                if (s.done) "✓" else TURNS[(now * 14).toInt() % TURNS.length].toString(), fontFamily = Mono, fontSize = 13.sp,
-                                color = if (s.done) t.done else t.accent, modifier = Modifier.width(22.dp),
-                            )
+                            if (s.done) Icon(Glyphs.Tick, null, tint = t.done, modifier = Modifier.size(15.dp))
+                            else Icon(Glyphs.Turning, null, tint = t.accent, modifier = Modifier.size(15.dp).rotate(now * 440f % 360f))
+                            Spacer(Modifier.width(9.dp))
                             Text(s.text, fontFamily = Mono, fontSize = 13.sp, color = if (s.done) t.muted else t.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -119,5 +120,3 @@ fun Preloader(show: Boolean, steps: List<Step>, onOver: () -> Unit) {
         }
     }
 }
-
-const val TURNS = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"

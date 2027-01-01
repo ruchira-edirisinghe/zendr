@@ -1,5 +1,10 @@
 package dev.zendr.companion
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -86,7 +91,7 @@ object Updates {
         val start = lines.indexOfFirst { it.startsWith("#") && it.contains("new", ignoreCase = true) }
         val news = if (start < 0) emptyList() else lines.drop(start + 1).takeWhile { !it.startsWith("#") }
             .map { it.trim() }.filter { it.startsWith("- ") || it.startsWith("* ") }.take(most)
-            .map { "• " + it.drop(2) }
+            .map { "- " + it.drop(2) }
         // The opening as a paragraph, then the list.
         return listOf(intro.joinToString(" ") { plain(it) }, news.joinToString("\n") { plain(it) })
             .filter { it.isNotEmpty() }.joinToString("\n\n")
@@ -157,7 +162,10 @@ fun UpdateDialog(release: Release, installed: String, onSkip: () -> Unit, onClos
         val notes = Updates.summary(release.notes)
         if (notes.isNotEmpty()) {
             Title("What's new")
-            Text(notes, fontSize = 14.sp, lineHeight = 20.sp)
+            for (line in notes.lines()) if (line.isNotBlank()) Row(Modifier.padding(bottom = 5.dp)) {
+                if (line.startsWith("- ")) Box(Modifier.padding(top = 8.dp, end = 10.dp).size(5.dp).background(t.accent, CircleShape))
+                Text(line.removePrefix("- "), fontSize = 14.sp, lineHeight = 20.sp)
+            }
         }
         Spacer(Modifier.height(12.dp))
         Text("Download opens the APK in your browser. Open it when it's done to install.", fontSize = 13.sp, lineHeight = 18.sp, color = t.dim)

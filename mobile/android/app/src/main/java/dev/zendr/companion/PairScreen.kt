@@ -86,7 +86,7 @@ fun PairScreen(store: Store, link: String?, onDone: (Computer?) -> Unit) {
         ) {
             LinkArt(Modifier.padding(vertical = 14.dp), 290.dp)
             Card {
-                Way(1, "On the computer, open Zendr, then Settings → Phone, and turn it on.")
+                Way(1, "On the computer, open Zendr, then Settings, then Phone, and turn it on.")
                 Line(58.dp)
                 Way(2, "Scan the code it shows. The six letters beside it show here too once it's added.")
                 Line(58.dp)
@@ -94,7 +94,7 @@ fun PairScreen(store: Store, link: String?, onDone: (Computer?) -> Unit) {
             }
             Spacer(Modifier.height(20.dp))
             PrimaryButton(busy?.let { "Reaching $it…" } ?: "Scan the code", Modifier.fillMaxWidth(), busy = busy != null, icon = Glyphs.Scan) {
-                scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code in Zendr → Settings → Phone").setBeepEnabled(false).setOrientationLocked(false))
+                scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code in Zendr, under Settings, Phone").setBeepEnabled(false).setOrientationLocked(false))
             }
             error?.let { Spacer(Modifier.height(12.dp)); Notice(it) }
             Spacer(Modifier.height(10.dp))

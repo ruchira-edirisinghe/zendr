@@ -24,8 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -94,7 +92,7 @@ fun ConnectionHelp(name: String, byKey: Boolean, onRetry: () -> Unit, onClose: (
                 },
             )
             CheckItem(2, null, "The computer is awake and online", "It can't answer while it sleeps.")
-            CheckItem(3, null, "Zendr is open on the computer", "In the tray is fine. Settings → Phone should be on.")
+            CheckItem(3, null, "Zendr is open on the computer", "In the tray is fine. Phone should be on in its Settings.")
             if (!byKey) CheckItem(4, false, "Scan its code again", "It was paired by an older Zendr, which answers only on its own network or over Tailscale. Update Zendr there first.")
         }
     }
@@ -110,7 +108,7 @@ private fun CheckItem(n: Int, ok: Boolean?, title: String, detail: String) {
         }
         Box(Modifier.size(26.dp).background(tile, CircleShape), contentAlignment = Alignment.Center) {
             when (ok) {
-                true -> Icon(Icons.Default.Check, null, tint = ink, modifier = Modifier.size(16.dp))
+                true -> Icon(Glyphs.Tick, null, tint = ink, modifier = Modifier.size(16.dp))
                 false -> Icon(Glyphs.Cross, null, tint = ink, modifier = Modifier.size(14.dp))
                 null -> Text("$n", color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
@@ -146,7 +144,7 @@ fun ProblemArt(problem: Problem, width: Dp = 240.dp) {
     }
     val glyph = when (problem) {
         Problem.Unpaired -> Glyphs.Unlink
-        Problem.Outdated -> Glyphs.Up
+        Problem.Outdated -> Glyphs.Download
         Problem.Server -> Glyphs.Bang
         else -> Glyphs.Cross
     }
@@ -210,7 +208,7 @@ fun ProblemView(
         Problem.Offline -> "Can't reach $name" to
             "This phone and $name aren't connected right now. Check that both are online and that Zendr is open on the computer."
         Problem.Unpaired -> "This phone was unpaired" to
-            "$name has a new pairing code, so this phone can't get in any more. Show the code in Settings → Phone on the computer and scan it again."
+            "$name has a new pairing code, so this phone can't get in any more. On the computer, open Settings, then Phone, to show the code and scan it again."
         Problem.Gone -> "This session has ended" to
             "It was closed on $name, or Zendr there started over. Your other sessions are still there."
         Problem.Outdated -> "Update Zendr on $name" to

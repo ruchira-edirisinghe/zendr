@@ -60,7 +60,7 @@ class UpdatesTest {
             **Full Changelog**: https://x
         """.trimIndent()
         assertEquals(
-            "Zendr 0.2.3: steadier phones.\n\n• 📜 Scroll back through 2,000 lines. See the README.\n• Fixes.",
+            "Zendr 0.2.3: steadier phones.\n\n- 📜 Scroll back through 2,000 lines. See the README.\n- Fixes.",
             Updates.summary(md),
         )
     }
