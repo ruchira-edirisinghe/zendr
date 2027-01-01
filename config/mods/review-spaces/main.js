@@ -480,7 +480,7 @@ export default class Spaces extends View {
     const prColor = pr ? (pr.isDraft ? t.dim : pr.state === "MERGED" ? t.ansi5 : pr.state === "CLOSED" ? t.ansi1 : t.ansi2) : null;
     return h_flex().gap(6).items_center().min_w(0).text_size(10.5).text_color(t.dim)
       .when(ports.length > 0, el => el.child(div().flex_none().text_color(t.ansi6).child(ports.slice(0, 3).map(p => `:${p}`).join(" ") + (ports.length > 3 ? ` +${ports.length - 3}` : ""))))
-      .when(Boolean(bridge), el => el.child(div().flex_none().max_w(150).truncate().text_color(t.ansi4).child(bridge)))
+      .when(Boolean(bridge), el => el.child(div().min_w(0).max_w(150).truncate().text_color(t.ansi4).child(bridge)))
       .when(Boolean(pr), el => el.child(div().flex_none().text_color(prColor).child(`PR #${pr.number}${pr.isDraft ? " draft" : pr.state === "OPEN" ? "" : " " + pr.state.toLowerCase()}`)))
       .when(Boolean(note), el => el.child(div().flex_1().min_w(0).truncate().text_color(t[note.status ?? "accent"] ?? t.accent).child(`${note.title}${note.body ? ": " + note.body : ""}`)));
   }
