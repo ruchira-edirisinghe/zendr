@@ -46,8 +46,11 @@ export default class StartSheet extends View {
     });
   }
 
+  // Where a new one goes: the space you're in. The coordinator's is its own.
+  space() { return spaces().find((s) => s.active && s.id !== shared("coordinator")?.space) ?? null; }
+
   start(agent) {
-    const space = spaces().find((s) => s.active), argv = agent ? { argv: claudeArgv(agent.run, { machine: space?.machine }) } : {};
+    const space = this.space(), argv = agent ? { argv: claudeArgv(agent.run, { machine: space?.machine }) } : {};
     if (!space) run("space.new", argv);
     else run("tab.new", { space: space.id, ...argv });
   }
@@ -55,7 +58,7 @@ export default class StartSheet extends View {
   render(cx) {
     const t = theme(), narrow = (find(layout(), "sidebar")?.size?.px ?? 296) < STRIP;
     if (this.where !== undefined && this.where !== this.machine()) this.look(cx);
-    const space = spaces().find((s) => s.active);
+    const space = this.space();
     const known = shared(KNOWN)?.[this.machine() ?? ""] ?? [];
     const installed = known.filter((a) => a.installed);
     const usual = installed.find((a) => a.key === this.pick) ?? installed[0] ?? null;

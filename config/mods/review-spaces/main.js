@@ -114,8 +114,10 @@ export function tone(t, status) {
 
 // Settings → Features: each on unless turned off; the separate Agents list only when turned on.
 const feature = (id) => (shared("zendr.features") ?? {})[id] !== false;
-// The space of a coordinator that's always on: the Hub shows it, so this list leaves it out.
-const hubCoordinator = () => ((shared("zendr.features") ?? {}).coordinator_always === true && feature("hub") ? shared("coordinator")?.space ?? null : null);
+// The coordinator's space: the Hub shows it, so nothing here does.
+const hubCoordinator = () => (feature("hub") ? shared("coordinator")?.space ?? null : null);
+const crewHere = () => { const own = hubCoordinator(); return agents().filter((a) => !own || a.space !== own); };
+const SIGNED_OUT = /Not logged in|Login expired|run \/login/i;
 const nesting = () => (shared("zendr.features") ?? {}).agents_list !== true;
 
 // A session's colour (mods/session-color): its own, else its space's avatar colour.
@@ -270,11 +272,11 @@ export default class Spaces extends View {
     try {
       let changed = false;
       for (const a of agents()) {
-        // One question can follow another without the state moving.
-        const key = `${a.status}:${a.seq}:${a.status === "blocked" ? Date.now() : 0}`;
+        // One question can follow another without the state moving; the coordinator's sign-in can lapse.
+        const key = `${a.status}:${a.seq}:${a.status === "blocked" ? Date.now() : a.space === shared("coordinator")?.space ? Math.floor(Date.now() / 15000) : 0}`;
         if (this.summaries[a.address]?.key === key) continue;
         const r = await hc(["read", a.address, "--lines", "80"]).catch(() => null);
-        const ask = r?.code !== 0 ? null : a.status === "blocked" ? askOf(r.stdout) : null;
+        const ask = r?.code !== 0 ? null : a.status === "blocked" ? askOf(r.stdout) : SIGNED_OUT.test(r.stdout.split("\n").slice(-16).join("\n")) ? { login: true } : null;
         const text = (r?.code === 0 ? summarize(r.stdout, a.status) : null) ?? ask?.title ?? null;
         const options = r?.code === 0 && a.status === "blocked" ? answers(r.stdout) : [];
         const was = this.summaries[a.address];
@@ -410,7 +412,7 @@ export default class Spaces extends View {
   agentRows(t) {
     const RANK = { blocked: 0, done: 1, working: 2, idle: 3 };
     const all = panes(), sp = spaces();
-    return agents().map(a => {
+    return crewHere().map(a => {
       const w = sp.find(s => s.id === a.space), tab = w?.tabs?.find(x => x.id === a.tab), lead = all.find(p => p.terminal === a.address);
       return w && tab ? { a, w, tab, lead } : null;
     }).filter(x => x && this.matches(sessionName(x.tab, x.lead), x.w.name, x.lead?.program?.name))
@@ -999,7 +1001,7 @@ export default class Spaces extends View {
     if (collapsed) return v_flex().size_full().min_h(0).items_center().gap(8)
       .child(iconButton(t, "space-new", "mods/workspace-chrome/plus.svg", "New space", () => run("space.new")))
       .child(v_flex().flex_1().min_h(0).w_full().gap(6).pb(12).overflow_y_scroll().track_scroll(this.scroll).children(list));
-    const waiting = agents().filter(a => a.status === "blocked").length, crew = agents().length;
+    const here = crewHere(), waiting = here.filter(a => a.status === "blocked").length, crew = here.length;
     const views = nesting() && feature("agents_tab");
     if (!views) this.view = "sessions";
     const shown = this.view === "agents" ? this.agentRows(t) : list;

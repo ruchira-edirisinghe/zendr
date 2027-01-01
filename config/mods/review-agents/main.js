@@ -297,7 +297,9 @@ export default class Agents extends View {
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
     const sort = sortOf();
-    let list = agents();
+    // The coordinator is the Hub's.
+    const own = (shared("zendr.features") ?? {}).hub !== false ? shared("coordinator")?.space : null;
+    let list = agents().filter((a) => !own || a.space !== own);
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
     this.migratePins(all);

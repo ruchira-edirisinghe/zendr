@@ -138,7 +138,7 @@ export default class Tabs extends View {
     this.statuses = null;
     setShared("overview.open", null); // one left open when the app last closed
     this.running = new Map(); // terminal -> { name, at }: a command in front of its shell
-    cx.timer.every(500, () => { this.record(); this.commands(); this.bridge(); this.keeper.tick(); this.queue.tick(); });
+    cx.timer.every(500, () => { this.record(); this.commands(); this.bridge(); this.keeper.tick(); this.queue.tick(); this.coordinatorAsks(); });
     this.keeper = new Keeper();
     this.queue = new Queue();
     this.loadPrefs(cx);
@@ -225,6 +225,16 @@ export default class Tabs extends View {
     const bar = find(layout(), "status");
     if (bar && Boolean(bar.hidden) === (f?.status_bar === true)) run(f?.status_bar === true ? "layout.show" : "layout.hide", { id: "status" });
     cx.notify();
+  }
+
+  // The coordinator waits for an answer: the Hub opens with its question on top, once for each.
+  coordinatorAsks() {
+    const own = feature("hub") ? shared("coordinator")?.space : null;
+    const a = own ? agents().find((x) => x.space === own && x.status === "blocked") : null;
+    const ask = a ? (shared("agents.asks") ?? {})[a.address] : null, key = a ? `${a.address}:${ask?.title ?? ""}:${(ask?.lines ?? []).join("|")}` : null;
+    if (a && !ask) return; // its screen is read in a moment
+    if (key && key !== this.asked && find(layout(), "side")) toggleSide("hub", true);
+    this.asked = key;
   }
 
   // An agent turning blocked (needs you) or done (finished) is a notification. It reads
