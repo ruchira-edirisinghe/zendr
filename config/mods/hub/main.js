@@ -42,10 +42,7 @@ export default class Hub extends View {
     this.later = (ms, fn) => cx.timer.after(ms, (cx) => { fn(); cx.notify(); }); // once it has been laid out
     this.to = COORDINATOR;
     this.error = null;
-    this.input = InputState.new({ placeholder: "Message the coordinator…" });
-    this.input.on("submit", (_e, cx) => this.send(cx));
-    this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
-    this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    this.hint("Message the coordinator…");
   }
 
   // Who is on the bridge now. `bridge`: false when its mod isn't installed.
@@ -87,7 +84,7 @@ export default class Hub extends View {
   openLead(address, cx) {
     const here = spaces().find((s) => s.active), own = shared("coordinator")?.space;
     this.to = COORDINATOR;
-    this.input.set_placeholder?.("Message the coordinator…");
+    this.hint("Message the coordinator…");
     if (here?.id === own) { const back = this.before(); if (back) run("space.select", { id: back.id }); }
     else { this.from = here?.id ?? null; this.show(address); }
     cx?.notify();
@@ -227,9 +224,21 @@ export default class Hub extends View {
     return panes().find((p) => tabs.has(p.tab) && p.program?.agent)?.terminal ?? null;
   }
 
+  // An input keeps the hint it was made with, so another hint is another input, with what you wrote.
+  hint(text) {
+    if (this.hinted === text) return;
+    const was = this.input;
+    this.hinted = text;
+    this.input = InputState.new({ placeholder: text, value: was?.value() ?? "" });
+    this.input.on("submit", (_e, cx) => this.send(cx));
+    this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
+    this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    was?.release();
+  }
+
   target(name) {
     this.to = name;
-    this.input.set_placeholder?.(name === "*" ? "Message every agent…" : `Message ${name}…`);
+    this.hint(name === "*" ? "Message every agent…" : `Message ${name}…`);
     this.input.focus?.();
   }
 

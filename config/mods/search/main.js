@@ -74,9 +74,7 @@ export default class Search extends View {
     this.commandList = [];
     this.code = { query: null, rows: [], note: null, busy: false, more: false };
     this.scroll = ScrollHandle.new();
-    this.input = InputState.new({ placeholder: this.placeholder() });
-    this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; this.schedule(cx); cx.notify(); });
-    this.input.on("submit", (_e, cx) => this.enter(cx));
+    this.hint();
     this.input.focus();
     cx.timer.after(300, () => this.input.focus());
     this.handle = cx.focus_handle();
@@ -285,10 +283,18 @@ export default class Search extends View {
 
   close() { setShared("search.open", null); closeOverlay(props()?.overlay); }
 
+  // An input keeps the hint it was made with, so another hint is another input, with what you wrote.
+  hint() {
+    const input = InputState.new({ placeholder: this.placeholder(), value: this.input?.value() ?? "" });
+    input.on("change", (_e, cx) => { if (input !== this.input) return; this.query = input.value(); this.at = 0; this.schedule(cx); cx.notify(); });
+    input.on("submit", (_e, cx) => this.enter(cx));
+    this.input = input;
+  }
+
   setMode(mode, cx) {
     this.mode = mode;
     this.at = 0;
-    this.input.set_placeholder?.(this.placeholder());
+    this.hint();
     if (mode === "code") this.runCode(cx);
     this.input.focus();
     cx.notify();

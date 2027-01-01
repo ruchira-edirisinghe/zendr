@@ -55,9 +55,7 @@ export default class Commands extends View {
     this.asking = false;
     this.filling = null; // { item, names, values, i } while asking for {{placeholders}}
     this.note = null;
-    this.input = InputState.new({ placeholder: this.placeholder() });
-    this.input.on("change", (_e, cx) => { if (!this.filling) { this.query = this.input.value(); this.at = 0; } cx.notify(); });
-    this.input.on("submit", (_e, cx) => this.enter(false, cx));
+    this.hint();
     this.input.focus();
     cx.timer.after(400, () => this.input.focus());
     this.handle = cx.focus_handle();
@@ -69,11 +67,18 @@ export default class Commands extends View {
     return this.mode === "ai" ? "Describe the command, e.g. \"delete node_modules folders under here\"" : this.mode === "tasks" ? "Search this project's tasks…" : this.mode === "workflows" ? "Search workflows…" : "Search your shell history…";
   }
 
+  // An input keeps the hint it was made with, so another hint is another input.
+  hint(value = "") {
+    const input = InputState.new({ placeholder: this.placeholder(), value });
+    input.on("change", (_e, cx) => { if (input !== this.input) return; if (!this.filling) { this.query = input.value(); this.at = 0; } cx.notify(); });
+    input.on("submit", (_e, cx) => this.enter(false, cx));
+    this.input = input;
+  }
+
   setMode(mode, cx) {
     this.mode = mode; this.at = 0; this.filling = null; this.note = null;
-    this.input.set_value("");
     this.query = "";
-    this.input.set_placeholder?.(this.placeholder());
+    this.hint();
     this.input.focus();
     cx?.notify();
   }
@@ -142,7 +147,7 @@ export default class Commands extends View {
     if (this.filling) {
       const f = this.filling;
       f.values[f.names[f.i]] = this.input.value();
-      if (++f.i < f.names.length) { this.input.set_value(""); this.input.set_placeholder?.(this.placeholder()); cx.notify(); return; }
+      if (++f.i < f.names.length) { this.hint(); this.input.focus(); cx.notify(); return; }
       const command = f.item.command.replace(/\{\{\s*([\w -]+?)\s*\}\}/g, (_m, n) => f.values[n] ?? "");
       this.filling = null;
       this.deliver(command, f.now, cx);
@@ -158,8 +163,7 @@ export default class Commands extends View {
     const names = params(it.command);
     if (names.length) {
       this.filling = { item: it, names, values: {}, i: 0, now };
-      this.input.set_value("");
-      this.input.set_placeholder?.(this.placeholder());
+      this.hint();
       this.input.focus();
       cx.notify();
       return;
@@ -226,7 +230,7 @@ export default class Commands extends View {
     return v_flex().id("commands").track_focus(this.handle).size_full().min_h(0).rounded(15).bg(t.popover).text_color(t.foreground).text_size(13)
       .on_key_down((e, cx) => {
         const k = e.keystroke;
-        if (e.key === "escape") { if (this.filling) { this.filling = null; this.input.set_value(this.query); } else this.close(); }
+        if (e.key === "escape") { if (this.filling) { this.filling = null; this.hint(this.query); this.input.focus(); } else this.close(); }
         else if (e.key === "down") this.at = Math.min(list.length - 1, this.at + 1);
         else if (e.key === "up") this.at = Math.max(0, this.at - 1);
         else if (k === "ctrl-enter") this.enter(true, cx);
